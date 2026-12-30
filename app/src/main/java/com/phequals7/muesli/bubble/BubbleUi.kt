@@ -26,14 +26,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import com.phequals7.muesli.theme.MuesliColors
 import com.phequals7.muesli.theme.MuesliSpacing
 import com.phequals7.muesli.theme.MuesliTheme
+import com.phequals7.muesli.theme.MuesliTypography
 import com.phequals7.muesli.ui.components.MuesliInlineWaveform
 import com.phequals7.muesli.ui.components.MuesliWaveformMode
+import com.phequals7.muesli.ui.components.muesliPressable
 
 enum class BubbleState { IDLE, RECORDING, TRANSCRIBING, SAVED, ERROR }
 
@@ -55,7 +57,7 @@ class BubbleUiState {
 }
 
 /**
- * Overlay content: a draggable Muesli-blue bubble when collapsed; a slim
+ * Overlay content: a draggable Muesli-accent bubble when collapsed; a slim
  * single-row capsule (stop · waveform · elapsed · cancel) while capturing.
  * Deliberately snug — it floats over content without blocking it.
  */
@@ -81,14 +83,14 @@ private fun BubbleButton() {
             .shadow(8.dp, CircleShape, ambientColor = colors.accent, spotColor = colors.accent)
             .clip(CircleShape)
             .background(colors.accent)
-            .border(1.dp, colors.accent.copy(alpha = 0.5f), CircleShape),
+            .border(0.5.dp, colors.accent.copy(alpha = 0.5f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
             Icons.Default.Mic,
             contentDescription = "Record a voice note",
-            tint = androidx.compose.ui.graphics.Color.White,
-            modifier = Modifier.size(26.dp)
+            tint = colors.onAccent,
+            modifier = Modifier.size(26.dp),
         )
     }
 }
@@ -110,17 +112,17 @@ private fun BubbleCapsule(
             .shadow(12.dp, RoundedCornerShape(32.dp))
             .clip(RoundedCornerShape(32.dp))
             .background(colors.backgroundRaised)
-            .border(1.dp, colors.surfaceBorder, RoundedCornerShape(32.dp))
+            .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(32.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp),
     ) {
         when (captureState) {
             BubbleState.RECORDING -> {
-                // Stop: red circle, white square (plain box — IconButton
-                // enforces a 48dp min touch target and overflows the capsule)
+                // Plain clickable Box — M3 IconButton enforces a 48dp min touch target and overflows the capsule.
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .size(32.dp)
+                        .muesliPressable(scale = 0.92f)
                         .clip(CircleShape)
                         .background(colors.destructive)
                         .clickable { onStop() },
@@ -129,7 +131,7 @@ private fun BubbleCapsule(
                         modifier = Modifier
                             .size(11.dp)
                             .clip(RoundedCornerShape(2.dp))
-                            .background(androidx.compose.ui.graphics.Color.White)
+                            .background(Color.White),
                     )
                 }
                 MuesliInlineWaveform(
@@ -137,7 +139,9 @@ private fun BubbleCapsule(
                     color = colors.brandBlue,
                     level = state.inputLevel.value,
                     barCount = 20,
-                    modifier = Modifier.width(120.dp).height(26.dp),
+                    modifier = Modifier
+                        .width(120.dp)
+                        .height(26.dp),
                 )
                 CapsuleElapsed(state.elapsedSeconds.value, colors.recording)
                 CapsuleCancel(onDiscard, colors)
@@ -148,7 +152,9 @@ private fun BubbleCapsule(
                     color = colors.transcribing,
                     level = null,
                     barCount = 20,
-                    modifier = Modifier.width(150.dp).height(26.dp),
+                    modifier = Modifier
+                        .width(150.dp)
+                        .height(26.dp),
                 )
                 CapsuleElapsed(state.elapsedSeconds.value, colors.transcribing)
             }
@@ -160,17 +166,25 @@ private fun BubbleCapsule(
                         .background(colors.syncGreenSubtle),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Icon(Icons.Default.Check, contentDescription = null, tint = colors.syncGreen, modifier = Modifier.size(14.dp))
+                    Icon(
+                        Icons.Default.Check,
+                        contentDescription = null,
+                        tint = colors.success,
+                        modifier = Modifier.size(14.dp),
+                    )
                 }
                 Text(
                     "Saved & copied",
-                    color = colors.syncGreen,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
+                    style = MuesliTypography.captionMedium,
+                    color = colors.success,
                 )
             }
             BubbleState.ERROR -> {
-                Text("Something went wrong", color = colors.destructive, fontSize = 12.sp)
+                Text(
+                    "Something went wrong",
+                    style = MuesliTypography.captionMedium,
+                    color = colors.destructive,
+                )
             }
             BubbleState.IDLE -> {}
         }
@@ -178,22 +192,21 @@ private fun BubbleCapsule(
 }
 
 @Composable
-private fun CapsuleElapsed(seconds: Int, color: androidx.compose.ui.graphics.Color) {
+private fun CapsuleElapsed(seconds: Int, color: Color) {
     Text(
         "%d:%02d".format(seconds / 60, seconds % 60),
+        style = MuesliTypography.captionMedium.copy(fontFamily = FontFamily.Monospace),
         color = color,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.Medium,
-        fontFamily = FontFamily.Monospace,
     )
 }
 
 @Composable
-private fun CapsuleCancel(onDiscard: () -> Unit, colors: com.phequals7.muesli.theme.MuesliColors) {
+private fun CapsuleCancel(onDiscard: () -> Unit, colors: MuesliColors) {
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
             .size(28.dp)
+            .muesliPressable(scale = 0.90f)
             .clip(CircleShape)
             .clickable { onDiscard() },
     ) {
