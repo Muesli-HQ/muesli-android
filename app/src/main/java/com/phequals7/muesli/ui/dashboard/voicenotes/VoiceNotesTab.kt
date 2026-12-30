@@ -1,5 +1,6 @@
 package com.phequals7.muesli.ui.dashboard.voicenotes
 
+import androidx.activity.compose.BackHandler
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -61,9 +62,13 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -72,10 +77,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -100,9 +103,7 @@ import com.phequals7.muesli.audio.AudioInputRouteManager
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.DictationResult
 import com.phequals7.muesli.data.entity.RecordingSession
-import com.phequals7.muesli.engine.SherpaOnnxEngine
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
-import com.phequals7.muesli.engine.TranscriptionEngine
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
 import com.phequals7.muesli.theme.LocalMuesliBottomBarClearance
@@ -117,9 +118,7 @@ import com.phequals7.muesli.ui.components.MuesliInlineWaveform
 import com.phequals7.muesli.ui.components.MuesliPrimaryButton
 import com.phequals7.muesli.ui.components.MuesliWaveformMode
 import com.phequals7.muesli.ui.components.muesliPressable
-import com.phequals7.muesli.utils.CustomWordMatcher
-import com.phequals7.muesli.utils.FillerWordFilter
-import kotlinx.coroutines.delay
+import com.phequals7.muesli.voicenotes.VoiceNoteAudioManager
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -150,96 +149,97 @@ fun VoiceNotesTab(
     val bottomClearance = LocalMuesliBottomBarClearance.current
 
     var dictationsList by remember { mutableStateOf(emptyList<DictationResult>()) }
-    var meetingsList by remember { mutableStateOf(emptyList<RecordingSession>()) }
+    var sessionsList by remember { mutableStateOf(emptyList<RecordingSession>()) }
 
     // Capture mode & model selection state
     var captureMode by remember { mutableStateOf(CaptureMode.QUICK_NOTE) }
     var selectedModelId by remember { mutableStateOf(SpeechModels.byId(store.selectedModelId).id) }
+    var selectedDetailDictationId by remember { mutableStateOf<String?>(null) }
 
-    // Recording state (hero card transitions smoothly into live recording surface)
-    var isRecording by remember { mutableStateOf(false) }
-    var isTranscribing by remember { mutableStateOf(false) }
-    var partialText by remember { mutableStateOf("") }
-    var inputLevel by remember { mutableFloatStateOf(0f) }
-    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    // Disk-backed voice note capture & re-transcription state
+    val captureState by VoiceNoteAudioManager.captureState.collectAsState()
+    val retranscribingIds by VoiceNoteAudioManager.retranscribingIds.collectAsState()
+    val errorsBySessionId by VoiceNoteAudioManager.errorsBySessionId.collectAsState()
 
-    var activeEngine by remember { mutableStateOf<TranscriptionEngine?>(null) }
-    var recordingStartedAt by remember { mutableLongStateOf(0L) }
+    val isRecording = captureState is VoiceNoteAudioManager.CaptureState.Recording
+    val isTranscribing = captureState is VoiceNoteAudioManager.CaptureState.Transcribing
+    val inputLevel = (captureState as? VoiceNoteAudioManager.CaptureState.Recording)?.inputLevel ?: 0f
+    val elapsedSeconds = when (val state = captureState) {
+        is VoiceNoteAudioManager.CaptureState.Recording -> state.elapsedSeconds
+        is VoiceNoteAudioManager.CaptureState.Transcribing -> state.elapsedSeconds
+        VoiceNoteAudioManager.CaptureState.Idle -> 0
+    }
 
     LaunchedEffect(Unit) {
         selectedModelId = SpeechModels.byId(store.selectedModelId).id
         launch { store.getDictationResultsFlow().collect { dictationsList = it } }
-        launch { store.getRecordingSessionsFlow().collect { meetingsList = it } }
+        launch { store.getRecordingSessionsFlow().collect { sessionsList = it } }
     }
 
-    LaunchedEffect(isRecording) {
-        if (!isRecording) return@LaunchedEffect
-        while (true) {
-            elapsedSeconds = ((System.currentTimeMillis() - recordingStartedAt) / 1000L).toInt()
-            delay(250)
+    val sessionsById = remember(sessionsList) { sessionsList.associateBy { it.id } }
+    val recoverableSessions = remember(sessionsList) {
+        sessionsList.filter {
+            it.kind == "quickDictation" &&
+                (it.phase == "failed" || it.phase == "transcriptionQueued")
         }
+    }
+    val selectedModelShortName = remember(selectedModelId) { SpeechModels.byId(selectedModelId).shortName }
+
+    // Show detail screen inline when a voice note with retained audio is selected
+    val selectedDictation = selectedDetailDictationId?.let { id ->
+        dictationsList.firstOrNull { it.id == id }
+    }
+    val selectedSession = selectedDictation?.sessionID?.let { sessionsById[it] }
+    if (selectedDictation != null && selectedSession != null) {
+        BackHandler { selectedDetailDictationId = null }
+        VoiceNoteDetailScreen(
+            store = store,
+            dictation = selectedDictation,
+            session = selectedSession,
+            onBack = { selectedDetailDictationId = null },
+            onAudioDeleted = { selectedDetailDictationId = null },
+        )
+        return
     }
 
     fun startDictation() {
         if (isRecording || isTranscribing) return
         MuesliHaptics.dictationStart(view)
-        isRecording = true
-        isTranscribing = false
-        partialText = ""
-        inputLevel = 0f
-        elapsedSeconds = 0
-        recordingStartedAt = System.currentTimeMillis()
-
-        val engine = SherpaOnnxEngine(context)
-        engine.setAmplitudeListener { level -> inputLevel = level }
-        activeEngine = engine
-
-        engine.startListening(
-            onPartialResult = { partial -> partialText = partial },
-            onFinalResult = { rawText ->
-                scope.launch {
-                    var processed = rawText
-                    if (store.isFillerWordRemovalEnabled) processed = FillerWordFilter.apply(processed)
-                    if (store.isCustomDictionaryEnabled) {
-                        processed = CustomWordMatcher.apply(processed, store.getCustomWords())
-                    }
-                    if (processed.isNotBlank()) {
-                        store.insertDictationResult(
-                            DictationResult(
-                                text = processed,
-                                engineIdentifier = SpeechModels.selected(context).id,
-                                durationMs = System.currentTimeMillis() - recordingStartedAt,
-                            )
-                        )
-                    }
-                    isRecording = false
-                    isTranscribing = false
-                    activeEngine = null
-                }
-            },
-            onError = { err ->
-                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-                isRecording = false
-                isTranscribing = false
-                activeEngine = null
-            },
+        VoiceNoteAudioManager.startRecording(
+            context = context,
+            store = store,
+            onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
         )
     }
 
     fun stopDictation() {
         if (!isRecording || isTranscribing) return
         MuesliHaptics.dictationStop(view)
-        isTranscribing = true
-        activeEngine?.stopListening()
+        VoiceNoteAudioManager.stopRecording(
+            context = context,
+            store = store,
+            onCompleted = { result ->
+                if (result == null) {
+                    Toast.makeText(context, "No speech detected", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
+        )
+    }
+
+    fun stopTranscription() {
+        if (!isTranscribing) return
+        VoiceNoteAudioManager.stopTranscription(store = store) {
+            Toast.makeText(
+                context,
+                "Transcription stopped — audio saved to retry later",
+                Toast.LENGTH_SHORT,
+            ).show()
+        }
     }
 
     fun cancelDictation() {
-        activeEngine?.cancel()
-        activeEngine = null
-        isRecording = false
-        isTranscribing = false
-        partialText = ""
-        inputLevel = 0f
+        VoiceNoteAudioManager.discardRecording()
     }
 
     fun handlePrimaryStart() {
@@ -272,8 +272,8 @@ fun VoiceNotesTab(
     ) {
         // ── Stats row (tap opens Insights) ─────────────────────────────
         item {
-            val stats = remember(dictationsList, meetingsList) {
-                computeStats(dictationsList, meetingsList)
+            val stats = remember(dictationsList, sessionsList) {
+                computeStats(dictationsList, sessionsList)
             }
             val wpmText = if (stats.wpm > 0) "${stats.wpm}" else "—"
             val rowInteraction = remember { MutableInteractionSource() }
@@ -451,8 +451,7 @@ fun VoiceNotesTab(
 
                                     Text(
                                         text = when {
-                                            partialText.isNotBlank() -> partialText
-                                            isTranscribing -> "Finalizing transcript…"
+                                            isTranscribing -> "Transcribing saved audio…"
                                             else -> "Listening"
                                         },
                                         style = MuesliTypography.captionMedium,
@@ -462,33 +461,108 @@ fun VoiceNotesTab(
                                     )
                                 }
 
-                                // Circular 64dp Discard + Stop Recording controls
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s24),
-                                    verticalAlignment = Alignment.Top,
-                                    modifier = Modifier.padding(top = MuesliSpacing.s4),
-                                ) {
-                                    RecordingCircleControl(
-                                        title = "Discard",
-                                        icon = Icons.Default.Close,
-                                        containerColor = colors.destructive,
-                                        pulses = false,
-                                        enabled = true,
-                                        onClick = ::cancelDictation,
-                                    )
-                                    RecordingCircleControl(
-                                        title = if (isTranscribing) "Finishing…" else "Stop Recording",
-                                        icon = Icons.Default.Stop,
-                                        containerColor = colors.recordingStop,
-                                        pulses = isRecording && !isTranscribing,
-                                        enabled = !isTranscribing,
-                                        onClick = ::stopDictation,
-                                    )
+                                // Controls: Discard + Stop Recording while capturing,
+                                // or Stop Transcription (keeps audio for retry) while decoding.
+                                if (isTranscribing) {
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4),
+                                        modifier = Modifier.padding(top = MuesliSpacing.s4),
+                                    ) {
+                                        RecordingCircleControl(
+                                            title = "Stop Transcription",
+                                            icon = Icons.Default.Stop,
+                                            containerColor = colors.destructive,
+                                            pulses = false,
+                                            enabled = true,
+                                            onClick = ::stopTranscription,
+                                        )
+                                        Text(
+                                            text = "Keeps the recording so you can retry later",
+                                            style = MuesliTypography.caption,
+                                            color = colors.textTertiary,
+                                        )
+                                    }
+                                } else {
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s24),
+                                        verticalAlignment = Alignment.Top,
+                                        modifier = Modifier.padding(top = MuesliSpacing.s4),
+                                    ) {
+                                        RecordingCircleControl(
+                                            title = "Discard",
+                                            icon = Icons.Default.Close,
+                                            containerColor = colors.destructive,
+                                            pulses = false,
+                                            enabled = true,
+                                            onClick = ::cancelDictation,
+                                        )
+                                        RecordingCircleControl(
+                                            title = "Stop Recording",
+                                            icon = Icons.Default.Stop,
+                                            containerColor = colors.recordingStop,
+                                            pulses = isRecording,
+                                            enabled = true,
+                                            onClick = ::stopDictation,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+            }
+        }
+
+        // ── Recoverable failed / queued voice notes ────────────────────
+        if (recoverableSessions.isNotEmpty()) {
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Needs Attention",
+                        style = MuesliTypography.title3,
+                        color = colors.textPrimary,
+                    )
+                    Text(
+                        text = "${recoverableSessions.size} saved recording${if (recoverableSessions.size == 1) "" else "s"} ready to retry",
+                        style = MuesliTypography.caption,
+                        color = colors.textSecondary,
+                    )
+                }
+            }
+            items(recoverableSessions, key = { "recover-${it.id}" }) { session ->
+                val hasAudio = remember(session.id, session.audioFileName, session.updatedAt) {
+                    VoiceNoteAudioManager.audioFileFor(context, session) != null
+                }
+                val isRetrying = session.id in retranscribingIds
+                val errorText = errorsBySessionId[session.id] ?: session.errorMessage
+                RecoverableVoiceNoteRow(
+                    session = session,
+                    hasRecoverableAudio = hasAudio,
+                    isRetrying = isRetrying,
+                    errorText = errorText,
+                    onRetry = {
+                        scope.launch {
+                            val result = VoiceNoteAudioManager.retranscribe(context, session.id, store)
+                            result.onSuccess { text ->
+                                if (text.isBlank()) {
+                                    Toast.makeText(context, "No speech detected", Toast.LENGTH_SHORT).show()
+                                }
+                            }.onFailure { err ->
+                                Toast.makeText(
+                                    context,
+                                    err.message ?: "Retry failed",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                    },
+                    onDelete = {
+                        scope.launch {
+                            VoiceNoteAudioManager.deleteRecoverableSession(context, session, store)
+                        }
+                    },
+                )
             }
         }
 
@@ -540,9 +614,42 @@ fun VoiceNotesTab(
             }
         } else {
             items(dictationsList, key = { it.id }) { item ->
+                val linkedSession = item.sessionID?.let { sessionsById[it] }
+                val hasAudio = remember(linkedSession?.id, linkedSession?.audioFileName, linkedSession?.updatedAt) {
+                    linkedSession != null && VoiceNoteAudioManager.audioFileFor(context, linkedSession) != null
+                }
+                val isRetranscribingRow = linkedSession != null && linkedSession.id in retranscribingIds
                 VoiceNoteRow(
                     item = item,
-                    onDelete = { id -> scope.launch { store.deleteDictationResult(id) } },
+                    hasAudio = hasAudio,
+                    isRetranscribing = isRetranscribingRow,
+                    selectedModelShortName = selectedModelShortName,
+                    onOpenDetail = if (hasAudio) {
+                        { selectedDetailDictationId = item.id }
+                    } else {
+                        null
+                    },
+                    onRetranscribe = if (hasAudio && linkedSession != null) {
+                        {
+                            scope.launch {
+                                VoiceNoteAudioManager.retranscribe(context, linkedSession.id, store)
+                                    .onFailure { err ->
+                                        Toast.makeText(
+                                            context,
+                                            err.message ?: "Re-transcription failed",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                            }
+                        }
+                    } else {
+                        null
+                    },
+                    onDelete = {
+                        scope.launch {
+                            VoiceNoteAudioManager.deleteDictationWithAudio(context, item, store)
+                        }
+                    },
                 )
             }
         }
@@ -1034,17 +1141,192 @@ private fun StatTile(
     }
 }
 
+@Composable
+private fun RecoverableVoiceNoteRow(
+    session: RecordingSession,
+    hasRecoverableAudio: Boolean,
+    isRetrying: Boolean,
+    errorText: String?,
+    onRetry: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val colors = MuesliTheme.colors
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+
+    val statusTitle = when {
+        !hasRecoverableAudio -> "Audio unavailable"
+        isRetrying -> "Transcribing…"
+        else -> "Retry Transcription"
+    }
+    val dateLabel = remember(session.createdAt) {
+        SimpleDateFormat("d MMM yyyy 'at' h:mm a", Locale.getDefault())
+            .format(Date(session.createdAt))
+    }
+
+    MuesliSurfaceCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(enabled = hasRecoverableAudio && !isRetrying, onClick = onRetry)
+                .padding(MuesliSpacing.s12),
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (hasRecoverableAudio) colors.accentSubtle else colors.destructiveSubtle,
+                    ),
+            ) {
+                if (isRetrying) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = colors.accent,
+                    )
+                } else {
+                    Icon(
+                        imageVector = if (hasRecoverableAudio) Icons.Default.GraphicEq else Icons.Default.Warning,
+                        contentDescription = null,
+                        tint = if (hasRecoverableAudio) colors.accent else colors.destructive,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            Column(
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                modifier = Modifier.weight(1f),
+            ) {
+                Text(
+                    text = statusTitle,
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = dateLabel,
+                    style = MuesliTypography.caption,
+                    color = colors.textTertiary,
+                    maxLines = 1,
+                )
+                if (!errorText.isNullOrBlank()) {
+                    Text(
+                        text = errorText,
+                        style = MuesliTypography.caption,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                } else if (session.scratchpadText.isNotBlank()) {
+                    Text(
+                        text = session.scratchpadText,
+                        style = MuesliTypography.caption,
+                        color = colors.textSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (hasRecoverableAudio) {
+                TextButton(
+                    onClick = onRetry,
+                    enabled = !isRetrying,
+                    contentPadding = PaddingValues(horizontal = MuesliSpacing.s8, vertical = 4.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Refresh,
+                        contentDescription = null,
+                        tint = if (isRetrying) colors.textTertiary else colors.accent,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "Retry",
+                        style = MuesliTypography.captionMedium,
+                        color = if (isRetrying) colors.textTertiary else colors.accent,
+                    )
+                }
+            }
+
+            IconButton(
+                onClick = { showDeleteConfirm = true },
+                enabled = !isRetrying,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Delete,
+                    contentDescription = "Delete voice note",
+                    tint = if (isRetrying) colors.textTertiary else colors.destructive,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = colors.backgroundRaised,
+            title = {
+                Text(
+                    text = "Delete this voice note?",
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = if (!hasRecoverableAudio) {
+                        "The audio for this voice note is gone, so it cannot be transcribed. This removes it from local history."
+                    } else {
+                        "This removes the voice note, and its audio, from local history."
+                    },
+                    style = MuesliTypography.callout,
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete()
+                    },
+                ) {
+                    Text("Delete", color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VoiceNoteRow(
     item: DictationResult,
-    onDelete: (String) -> Unit,
+    hasAudio: Boolean,
+    isRetranscribing: Boolean,
+    selectedModelShortName: String,
+    onOpenDetail: (() -> Unit)?,
+    onRetranscribe: (() -> Unit)?,
+    onDelete: () -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MuesliTheme.colors
 
     var menuExpanded by remember { mutableStateOf(false) }
     var showDeleteConfirm by remember { mutableStateOf(false) }
+    var showRetranscribeConfirm by remember { mutableStateOf(false) }
     var expanded by remember(item.id) { mutableStateOf(false) }
     var hasOverflow by remember(item.id, item.text) { mutableStateOf(false) }
 
@@ -1061,7 +1343,11 @@ private fun VoiceNoteRow(
                 .height(IntrinsicSize.Min)
                 .combinedClickable(
                     onClick = {
-                        if (hasOverflow || expanded) expanded = !expanded
+                        if (onOpenDetail != null) {
+                            onOpenDetail()
+                        } else if (hasOverflow || expanded) {
+                            expanded = !expanded
+                        }
                     },
                     onLongClick = { menuExpanded = true },
                 ),
@@ -1099,6 +1385,19 @@ private fun VoiceNoteRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
+                    if (hasAudio && onOpenDetail != null) {
+                        IconButton(
+                            onClick = onOpenDetail,
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.PlayArrow,
+                                contentDescription = "Play voice note audio",
+                                tint = colors.accent,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                     Box {
                         IconButton(
                             onClick = { menuExpanded = true },
@@ -1131,6 +1430,24 @@ private fun VoiceNoteRow(
                                     copyText()
                                 },
                             )
+                            if (hasAudio && onRetranscribe != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Re-transcribe", color = colors.textPrimary) },
+                                    enabled = !isRetranscribing,
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.Refresh,
+                                            contentDescription = null,
+                                            tint = colors.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showRetranscribeConfirm = true
+                                    },
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text("Delete", color = colors.destructive) },
                                 leadingIcon = {
@@ -1147,6 +1464,25 @@ private fun VoiceNoteRow(
                                 },
                             )
                         }
+                    }
+                }
+
+                if (isRetranscribing) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
+                        modifier = Modifier.padding(top = 2.dp, bottom = MuesliSpacing.s4),
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(12.dp),
+                            strokeWidth = 1.5.dp,
+                            color = colors.accent,
+                        )
+                        Text(
+                            text = "Re-transcribing…",
+                            style = MuesliTypography.caption,
+                            color = colors.accent,
+                        )
                     }
                 }
 
@@ -1178,6 +1514,42 @@ private fun VoiceNoteRow(
         }
     }
 
+    if (showRetranscribeConfirm && onRetranscribe != null) {
+        AlertDialog(
+            onDismissRequest = { showRetranscribeConfirm = false },
+            containerColor = colors.backgroundRaised,
+            title = {
+                Text(
+                    text = "Re-transcribe with $selectedModelShortName?",
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "Replaces the current transcript from the saved recording. The saved audio stays in place.",
+                    style = MuesliTypography.callout,
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showRetranscribeConfirm = false
+                        onRetranscribe()
+                    },
+                ) {
+                    Text("Re-transcribe", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showRetranscribeConfirm = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            },
+        )
+    }
+
     if (showDeleteConfirm) {
         AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
@@ -1191,7 +1563,11 @@ private fun VoiceNoteRow(
             },
             text = {
                 Text(
-                    text = "This removes the voice note from local history.",
+                    text = if (hasAudio) {
+                        "This removes the voice note and its saved audio from local history."
+                    } else {
+                        "This removes the voice note from local history."
+                    },
                     style = MuesliTypography.callout,
                     color = colors.textSecondary,
                 )
@@ -1200,7 +1576,7 @@ private fun VoiceNoteRow(
                 TextButton(
                     onClick = {
                         showDeleteConfirm = false
-                        onDelete(item.id)
+                        onDelete()
                     },
                 ) {
                     Text("Delete", color = colors.destructive, fontWeight = FontWeight.SemiBold)
