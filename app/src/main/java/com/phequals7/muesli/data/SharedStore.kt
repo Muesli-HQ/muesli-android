@@ -39,6 +39,11 @@ class SharedStore(private val context: Context) {
         private const val KEY_SPEAKER_LABELS = "speaker_labels"
         private const val KEY_BUBBLE_ENABLED = "bubble_enabled"
         private const val KEY_MIC_PREFERENCE = "mic_preference" // "auto", "phone", "bluetooth", "usb"
+        private const val KEY_RETAIN_VOICE_NOTE_AUDIO = "retain_voice_note_audio"
+        private const val KEY_LONG_VOICE_NOTE_MODE_ENABLED = "long_voice_note_mode_enabled"
+        private const val KEY_LONG_VOICE_NOTE_THRESHOLD_SECONDS = "long_voice_note_threshold_seconds"
+        private const val KEY_IN_KEYBOARD_LIVE_TRANSCRIPT = "in_keyboard_live_transcript"
+        private const val KEY_CLEAN_UP_VOICE_NOTES = "clean_up_voice_notes"
     }
 
     // Onboarding settings
@@ -142,18 +147,47 @@ class SharedStore(private val context: Context) {
         get() = prefs.getString(KEY_MIC_PREFERENCE, "auto") ?: "auto"
         set(value) = prefs.edit().putString(KEY_MIC_PREFERENCE, value).apply()
 
+    /** When true, voice note audio files are retained on disk. */
+    var retainVoiceNoteAudio: Boolean
+        get() = prefs.getBoolean(KEY_RETAIN_VOICE_NOTE_AUDIO, false)
+        set(value) = prefs.edit().putBoolean(KEY_RETAIN_VOICE_NOTE_AUDIO, value).apply()
+
+    /** Enables checkpointed long-form voice note mode past the threshold. */
+    var longVoiceNoteModeEnabled: Boolean
+        get() = prefs.getBoolean(KEY_LONG_VOICE_NOTE_MODE_ENABLED, true)
+        set(value) = prefs.edit().putBoolean(KEY_LONG_VOICE_NOTE_MODE_ENABLED, value).apply()
+
+    /** Threshold (seconds) for switching into long voice note mode, clamped to 30..600. */
+    var longVoiceNoteThresholdSeconds: Int
+        get() = prefs.getInt(KEY_LONG_VOICE_NOTE_THRESHOLD_SECONDS, 60).coerceIn(30, 600)
+        set(value) = prefs.edit().putInt(KEY_LONG_VOICE_NOTE_THRESHOLD_SECONDS, value.coerceIn(30, 600)).apply()
+
+    /** When true, shows live partial transcript text inside the keyboard. */
+    var inKeyboardLiveTranscript: Boolean
+        get() = prefs.getBoolean(KEY_IN_KEYBOARD_LIVE_TRANSCRIPT, false)
+        set(value) = prefs.edit().putBoolean(KEY_IN_KEYBOARD_LIVE_TRANSCRIPT, value).apply()
+
+    /** When true, applies optional AI cleanup to voice notes. */
+    var cleanUpVoiceNotes: Boolean
+        get() = prefs.getBoolean(KEY_CLEAN_UP_VOICE_NOTES, false)
+        set(value) = prefs.edit().putBoolean(KEY_CLEAN_UP_VOICE_NOTES, value).apply()
+
     // Custom Words dictionary
     fun getCustomWordsFlow(): Flow<List<CustomWord>> = customWordDao.getAllCustomWordsFlow()
     suspend fun getCustomWords(): List<CustomWord> = customWordDao.getAllCustomWords()
     suspend fun insertCustomWord(word: CustomWord) = customWordDao.insertCustomWord(word)
     suspend fun updateCustomWord(word: CustomWord) = customWordDao.updateCustomWord(word)
+    suspend fun deleteCustomWord(word: CustomWord) = customWordDao.deleteCustomWord(word)
     suspend fun deleteCustomWordById(id: String) = customWordDao.deleteCustomWordById(id)
 
     // Dictation results
     fun getDictationResultsFlow(): Flow<List<DictationResult>> = dictationResultDao.getAllResultsFlow()
     suspend fun getDictationResults(): List<DictationResult> = dictationResultDao.getAllResults()
     suspend fun getDictationResultForRequest(requestId: String): DictationResult? = dictationResultDao.getResultForRequest(requestId)
+    suspend fun getDictationResultBySessionId(sessionId: String): DictationResult? = dictationResultDao.getResultBySessionId(sessionId)
+    suspend fun getLatestDictationResult(): DictationResult? = dictationResultDao.getLatestResult()
     suspend fun insertDictationResult(result: DictationResult) = dictationResultDao.insertResult(result)
+    suspend fun updateDictationResult(result: DictationResult) = dictationResultDao.updateResult(result)
     suspend fun deleteDictationResult(id: String) = dictationResultDao.deleteResult(id)
 
     // Recording Sessions
@@ -161,13 +195,19 @@ class SharedStore(private val context: Context) {
     suspend fun getRecordingSessions(): List<RecordingSession> = recordingSessionDao.getAllSessions()
     suspend fun getRecordingSessionById(id: String): RecordingSession? = recordingSessionDao.getSessionById(id)
     suspend fun getRecordingSessionByRequestId(requestId: String): RecordingSession? = recordingSessionDao.getSessionByRequestId(requestId)
+    suspend fun getRecordingSessionsByPhase(phase: String): List<RecordingSession> = recordingSessionDao.getSessionsByPhase(phase)
+    suspend fun getRecordingSessionsByKind(kind: String): List<RecordingSession> = recordingSessionDao.getSessionsByKind(kind)
     suspend fun insertRecordingSession(session: RecordingSession) = recordingSessionDao.insertSession(session)
     suspend fun updateRecordingSession(session: RecordingSession) = recordingSessionDao.updateSession(session)
     suspend fun deleteRecordingSession(session: RecordingSession) = recordingSessionDao.deleteSession(session)
 
     // Transcripts
+    fun getAllTranscriptsFlow(): Flow<List<Transcript>> = transcriptDao.getAllTranscriptsFlow()
+    suspend fun getAllTranscripts(): List<Transcript> = transcriptDao.getAllTranscripts()
     fun getTranscriptForSessionFlow(sessionId: String): Flow<Transcript?> = transcriptDao.getTranscriptForSessionFlow(sessionId)
     suspend fun getTranscriptForSession(sessionId: String): Transcript? = transcriptDao.getTranscriptForSession(sessionId)
     suspend fun insertTranscript(transcript: Transcript) = transcriptDao.insertTranscript(transcript)
+    suspend fun updateTranscript(transcript: Transcript) = transcriptDao.updateTranscript(transcript)
     suspend fun deleteTranscript(transcript: Transcript) = transcriptDao.deleteTranscript(transcript)
+    suspend fun deleteTranscriptBySessionId(sessionId: String) = transcriptDao.deleteTranscriptBySessionId(sessionId)
 }

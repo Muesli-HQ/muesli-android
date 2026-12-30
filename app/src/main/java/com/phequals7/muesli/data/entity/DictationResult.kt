@@ -14,5 +14,7 @@ data class DictationResult(
     val createdAt: Long = System.currentTimeMillis(),
     val engineIdentifier: String,
     /** Recording duration, used for the WPM stat. 0 for legacy rows. */
-    val durationMs: Long = 0
+    val durationMs: Long = 0,
+    /** Capture source ("app", "keyboard", "bubble", ...). */
+    val source: String = "app"
 )

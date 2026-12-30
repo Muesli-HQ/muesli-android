@@ -11,5 +11,11 @@ data class Transcript(
     val sessionID: String,
     val text: String,
     val createdAt: Long = System.currentTimeMillis(),
-    val engineIdentifier: String
+    val engineIdentifier: String,
+    val speakerTranscript: String = "",
+    val diarizationState: String = "notStarted",
+    val summaryText: String = "",
+    val summaryState: String = "notStarted",
+    val summaryErrorMessage: String? = null,
+    val updatedAt: Long = 0L
 )

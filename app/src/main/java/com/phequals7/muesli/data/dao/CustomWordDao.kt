@@ -18,6 +18,9 @@ interface CustomWordDao {
     @Update
     suspend fun updateCustomWord(word: CustomWord)
 
+    @Delete
+    suspend fun deleteCustomWord(word: CustomWord)
+
     @Query("DELETE FROM custom_words WHERE id = :id")
     suspend fun deleteCustomWordById(id: String)
 }

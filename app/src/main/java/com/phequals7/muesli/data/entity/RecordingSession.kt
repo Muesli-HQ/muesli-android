@@ -26,5 +26,18 @@ data class RecordingSession(
     /** AI-generated structured notes (or failure notes when generation fails). */
     val summaryText: String = "",
     /** "notStarted", "generating", "completed", "failed", "unavailable". */
-    val summaryState: String = "notStarted"
+    val summaryState: String = "notStarted",
+    /** True when the underlying audio file is retained on disk. */
+    val keepsAudioRecording: Boolean = false,
+    /** True when the recording used long-form / checkpointed capture. */
+    val isLongForm: Boolean = false,
+    /** True when the session started from the notepad flow. */
+    val startedAsNotepad: Boolean = false,
+    /** In-progress scratchpad notes captured during recording. */
+    val scratchpadText: String = "",
+    /** Optional directory holding long-form audio/transcript checkpoints. */
+    val checkpointDir: String? = null,
+    /** Capture source ("app", "keyboard", "bubble", ...). */
+    val source: String = "app",
+    val updatedAt: Long = 0L
 )

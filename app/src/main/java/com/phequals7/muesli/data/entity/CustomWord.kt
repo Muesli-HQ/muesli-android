@@ -12,7 +12,9 @@ data class CustomWord(
     val replacement: String? = null,
     val matchingThreshold: Double = 0.85,
     val createdAt: Long = System.currentTimeMillis(),
-    val isEnabled: Boolean = true
+    val isEnabled: Boolean = true,
+    val kind: String = "vocabulary",
+    val aliasesJson: String = "[]"
 ) {
     val targetWord: String
         get() = if (replacement.isNullOrBlank()) word else replacement

@@ -18,6 +18,12 @@ interface RecordingSessionDao {
     @Query("SELECT * FROM recording_sessions WHERE requestID = :requestId LIMIT 1")
     suspend fun getSessionByRequestId(requestId: String): RecordingSession?
 
+    @Query("SELECT * FROM recording_sessions WHERE phase = :phase ORDER BY createdAt DESC")
+    suspend fun getSessionsByPhase(phase: String): List<RecordingSession>
+
+    @Query("SELECT * FROM recording_sessions WHERE kind = :kind ORDER BY createdAt DESC")
+    suspend fun getSessionsByKind(kind: String): List<RecordingSession>
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSession(session: RecordingSession)
 

@@ -10,6 +10,7 @@ import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.DictationResult
 import com.phequals7.muesli.engine.SherpaOnnxEngine
 import com.phequals7.muesli.engine.TranscriptionEngine
+import com.phequals7.muesli.model.SpeechModels
 import com.phequals7.muesli.utils.CustomWordMatcher
 import com.phequals7.muesli.utils.FillerWordFilter
 import kotlinx.coroutines.CoroutineScope
@@ -158,7 +159,7 @@ class KeyboardController(
             }
 
             // Save to database
-            val engineId = store.engineType
+            val engineId = SpeechModels.selected(context).id
             val result = DictationResult(
                 text = processedText,
                 engineIdentifier = engineId,
