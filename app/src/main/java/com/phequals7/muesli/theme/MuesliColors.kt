@@ -3,6 +3,7 @@ package com.phequals7.muesli.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
@@ -25,6 +26,7 @@ data class MuesliColors(
   val textSecondary: Color,
   val textTertiary: Color,
   val accent: Color,
+  val onAccent: Color,
   val brandBlue: Color,
   val brandBlueSubtle: Color,
   val syncGreen: Color,
@@ -32,6 +34,7 @@ data class MuesliColors(
   val recording: Color,
   val transcribing: Color,
   val success: Color,
+  val recordingStop: Color,
   val destructive: Color,
 ) {
   val accentSubtle: Color get() = accent.copy(alpha = 0.14f)
@@ -44,7 +47,7 @@ data class MuesliColors(
 /** Accent variants, hex values from muesli-ios MuesliAccentTheme. */
 enum class MuesliAccentTheme(val id: String, val label: String, val darkHex: Long, val lightHex: Long) {
   BLUE("blue", "Blue", 0x6BA3F7, 0x2563EB),
-  GREEN("green", "Green", 0x34D399, 0x059669),
+  GREEN("green", "Green", 0x34D399, 0x047857),
   SLATE("slate", "Slate", 0xCBD5E1, 0x475569);
 
   fun color(dark: Boolean): Color = Color(0xFF000000L or (if (dark) darkHex else lightHex))
@@ -56,17 +59,18 @@ enum class MuesliAccentTheme(val id: String, val label: String, val darkHex: Lon
 
 val MuesliDarkColors =
   MuesliColors(
-    backgroundDeep = Color(0xFF111214),
-    backgroundBase = Color(0xFF15171B),
-    backgroundRaised = Color(0xFF1B1D22),
+    backgroundDeep = Color(0xFF0B0C0E),
+    backgroundBase = Color(0xFF161719),
+    backgroundRaised = Color(0xFF1E2023),
     backgroundHover = Color(0xFF252A32),
-    surfacePrimary = Color(0xFF252934),
+    surfacePrimary = Color(0xFF25272B),
     surfaceSelected = Color(0xFF2A3243),
     surfaceBorder = Color.White.copy(alpha = 0.12f),
     textPrimary = Color.White.copy(alpha = 0.92f),
-    textSecondary = Color.White.copy(alpha = 0.62f),
-    textTertiary = Color.White.copy(alpha = 0.40f),
+    textSecondary = Color.White.copy(alpha = 0.72f),
+    textTertiary = Color.White.copy(alpha = 0.55f),
     accent = Color(0xFF6BA3F7), // MuesliAccentTheme.blue darkHex
+    onAccent = Color(0xFF0B0C0E),
     brandBlue = Color(0xFF69A1FF),
     brandBlueSubtle = Color(0xFF18253A),
     syncGreen = Color(0xFF34D8C3),
@@ -74,22 +78,24 @@ val MuesliDarkColors =
     recording = Color(0xFF69A1FF),
     transcribing = Color(0xFF6BA3F7),
     success = Color(0xFF34D8C3),
+    recordingStop = Color(0xFF19704F),
     destructive = Color(0xFFFF453A),
   )
 
 val MuesliLightColors =
   MuesliColors(
-    backgroundDeep = Color(0xFFF0F4FA),
-    backgroundBase = Color(0xFFF7F9FC),
+    backgroundDeep = Color(0xFFF3F4F6),
+    backgroundBase = Color(0xFFF8F9FA),
     backgroundRaised = Color(0xFFFFFFFF),
     backgroundHover = Color(0xFFE8EEF8),
-    surfacePrimary = Color(0xFFEEF3FB),
+    surfacePrimary = Color(0xFFEFF1F4),
     surfaceSelected = Color(0xFFE4EEFF),
     surfaceBorder = Color.Black.copy(alpha = 0.10f),
     textPrimary = Color.Black.copy(alpha = 0.88f),
-    textSecondary = Color.Black.copy(alpha = 0.55f),
-    textTertiary = Color.Black.copy(alpha = 0.33f),
+    textSecondary = Color.Black.copy(alpha = 0.66f),
+    textTertiary = Color.Black.copy(alpha = 0.55f),
     accent = Color(0xFF2563EB), // MuesliAccentTheme.blue lightHex
+    onAccent = Color(0xFFFFFFFF),
     brandBlue = Color(0xFF69A1FF),
     brandBlueSubtle = Color(0xFFE6F0FF),
     syncGreen = Color(0xFF34D8C3),
@@ -97,6 +103,7 @@ val MuesliLightColors =
     recording = Color(0xFF69A1FF),
     transcribing = Color(0xFF6BA3F7),
     success = Color(0xFF34D8C3),
+    recordingStop = Color(0xFF126544),
     destructive = Color(0xFFD70015),
   )
 
@@ -118,10 +125,29 @@ object MuesliCorners {
   val large: Dp = 16.dp
   val xl: Dp = 22.dp
 
-  /** Floating navigation container (iOS liquid-glass nav). */
-  val navContainer: Dp = 24.dp
-  val navSelection: Dp = 23.dp
+  /** Floating navigation container (matches iOS MuesliTheme.Navigation). */
+  val navContainer: Dp = 18.dp
+  val navSelection: Dp = 12.dp
 }
+
+/** Navigation layout constants mirrored from iOS MuesliTheme.Navigation. */
+object MuesliNavigation {
+  val horizontalInset: Dp = 28.dp
+  val itemSpacing: Dp = 4.dp
+  val itemHeight: Dp = 44.dp
+  val containerPadding: Dp = 5.dp
+  val containerCornerRadius: Dp = MuesliCorners.navContainer
+  val selectionCornerRadius: Dp = MuesliCorners.navSelection
+
+  /** Bottom space scrollable tab content should keep clear of the floating tab bar. */
+  val floatingBarClearance: Dp = 72.dp
+}
+
+/**
+ * Provides the bottom clearance required for scrollable content beneath the
+ * floating tab bar on compact layouts (0.dp on wide sidebar layouts).
+ */
+val LocalMuesliBottomBarClearance = compositionLocalOf { 0.dp }
 
 val LocalMuesliColors = staticCompositionLocalOf { MuesliDarkColors }
 

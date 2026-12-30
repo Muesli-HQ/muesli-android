@@ -10,11 +10,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -33,11 +33,13 @@ import androidx.compose.ui.unit.sp
 import com.phequals7.muesli.R
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import com.phequals7.muesli.theme.MuesliTheme
+import com.phequals7.muesli.theme.MuesliTypography
+import com.phequals7.muesli.theme.NunitoSansFontFamily
 
 /**
  * First-launch warmup screen, ported from muesli-ios LaunchWarmupView:
  * brand mark + gradient backdrop while the Parakeet model primes for
- * inference, status line with pulse, version footer. The caller dismisses
+ * inference, status line with ping-pong pulse, version footer. The caller dismisses
  * when the model is warm or after the 5-second display cap.
  */
 @Composable
@@ -97,8 +99,9 @@ fun LaunchWarmupScreen(
                     .clip(RoundedCornerShape(16.dp))
             )
             Text(
-                "muesli",
+                text = "muesli",
                 color = Color.White.copy(alpha = 0.94f),
+                fontFamily = NunitoSansFontFamily,
                 fontSize = 34.sp,
                 fontWeight = FontWeight.SemiBold,
                 letterSpacing = (-0.6).sp
@@ -137,8 +140,8 @@ fun LaunchWarmupScreen(
                         SherpaRecognizerHolder.WarmState.FAILED -> "Warmup paused"
                         else -> "Warming up the transcription engine..."
                     },
+                    style = MuesliTypography.callout,
                     color = Color.White.copy(alpha = 0.68f),
-                    fontSize = 13.sp,
                     textAlign = TextAlign.Center
                 )
             }
@@ -151,17 +154,17 @@ fun LaunchWarmupScreen(
             )
 
             Text(
-                modelName,
+                text = modelName,
+                style = MuesliTypography.caption,
                 color = Color.White.copy(alpha = 0.38f),
-                fontSize = 12.sp
             )
         }
 
         // Version footer (iOS: caption, white 0.24, 18dp above bottom)
         Text(
-            versionText,
+            text = versionText,
+            style = MuesliTypography.caption,
             color = Color.White.copy(alpha = 0.24f),
-            fontSize = 12.sp,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 18.dp)
@@ -169,23 +172,28 @@ fun LaunchWarmupScreen(
     }
 }
 
-/** Sliding gradient blob on a capsule track (iOS WarmupPulseLine). */
+/** Sliding gradient blob on a capsule track with ping-pong motion (iOS WarmupPulseLine). */
 @Composable
 private fun WarmupPulseLine(
     isAnimating: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colors = MuesliTheme.colors
-    val transition = rememberInfiniteTransition(label = "warmup-pulse")
-    val fraction by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1150),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "warmup-pulse-fraction"
-    )
+    val fraction = if (isAnimating) {
+        val transition = rememberInfiniteTransition(label = "warmup-pulse")
+        val animated by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1150),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "warmup-pulse-fraction"
+        )
+        animated
+    } else {
+        0f
+    }
 
     BoxWithConstraints(modifier = modifier.clip(CircleShape)) {
         val trackWidth = maxWidth
@@ -198,7 +206,7 @@ private fun WarmupPulseLine(
             modifier = Modifier
                 .width(trackWidth * 0.36f)
                 .fillMaxHeight()
-                .offset(x = if (isAnimating) trackWidth * 0.64f * fraction else 0.dp)
+                .offset(x = trackWidth * 0.64f * fraction)
                 .background(
                     Brush.horizontalGradient(
                         listOf(
