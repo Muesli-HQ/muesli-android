@@ -3,268 +3,411 @@ package com.phequals7.muesli.summaries
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
 import okhttp3.FormBody
+import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.PrintWriter
-import java.net.ServerSocket
-import java.net.Socket
-import java.net.URLDecoder
-import java.security.MessageDigest
-import java.security.SecureRandom
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.min
 
 /**
- * ChatGPT OAuth (PKCE) sign-in, ported from muesli-ios ChatGPTAuthManager.
+ * Device-code challenge returned by `POST /api/accounts/deviceauth/usercode`.
+ */
+data class ChatGptDeviceCode(
+    val userCode: String,
+    val deviceAuthId: String,
+    val intervalSec: Long,
+    val expiresAt: Long,
+    val verificationUrl: String = VERIFICATION_URL,
+) {
+    companion object {
+        const val VERIFICATION_URL = "https://auth.openai.com/codex/device"
+        private const val CODE_TTL_MS = 900_000L
+
+        fun decode(jsonStr: String, nowMs: Long = System.currentTimeMillis()): ChatGptDeviceCode {
+            val obj = Json.parseToJsonElement(jsonStr).jsonObject
+            val id = obj["device_auth_id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            val code = (obj["user_code"] ?: obj["usercode"])?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
+            if (id.isEmpty() || code.isEmpty()) {
+                throw ChatGptAuthManager.AuthException("ChatGPT returned an unexpected sign-in response.")
+            }
+            val intervalPrimitive = obj["interval"]?.jsonPrimitive
+            val rawInterval = intervalPrimitive?.doubleOrNull
+                ?: intervalPrimitive?.contentOrNull?.toDoubleOrNull()
+                ?: 5.0
+            val clampedInterval = rawInterval.coerceIn(1.0, 60.0).toLong()
+            return ChatGptDeviceCode(
+                userCode = code,
+                deviceAuthId = id,
+                intervalSec = clampedInterval,
+                expiresAt = nowMs + CODE_TTL_MS,
+            )
+        }
+    }
+}
+
+/**
+ * Atomic ChatGPT OAuth session stored encrypted in [SecretStore].
+ */
+data class ChatGptSession(
+    val accessToken: String,
+    val refreshToken: String,
+    val expiresAt: Long,
+    val accountId: String,
+) {
+    fun encode(): String = buildJsonObject {
+        put("access_token", accessToken)
+        put("refresh_token", refreshToken)
+        put("expires_at", expiresAt)
+        put("account_id", accountId)
+    }.toString()
+
+    companion object {
+        fun decodeStored(raw: String?): ChatGptSession? {
+            if (raw.isNullOrBlank()) return null
+            return try {
+                val obj = Json.parseToJsonElement(raw).jsonObject
+                val access = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (access.isEmpty()) return null
+                ChatGptSession(
+                    accessToken = access,
+                    refreshToken = obj["refresh_token"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    expiresAt = obj["expires_at"]?.jsonPrimitive?.longOrNull ?: 0L,
+                    accountId = obj["account_id"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                )
+            } catch (_: Exception) {
+                null
+            }
+        }
+
+        fun decodeTokenResponse(
+            raw: String,
+            nowMs: Long = System.currentTimeMillis(),
+            previous: ChatGptSession? = null,
+        ): ChatGptSession {
+            val obj = Json.parseToJsonElement(raw).jsonObject
+            val access = obj["access_token"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (access.isEmpty()) {
+                throw ChatGptAuthManager.AuthException("ChatGPT returned an unexpected sign-in response.")
+            }
+            val refresh = obj["refresh_token"]?.jsonPrimitive?.contentOrNull
+                ?.takeIf { it.isNotEmpty() }
+                ?: previous?.refreshToken.orEmpty()
+            if (refresh.isEmpty()) {
+                throw ChatGptAuthManager.AuthException("ChatGPT returned an unexpected sign-in response.")
+            }
+            val expiresInSec = obj["expires_in"]?.jsonPrimitive?.doubleOrNull?.toLong() ?: 3600L
+            val extractedAccount = extractAccountId(access)
+            return ChatGptSession(
+                accessToken = access,
+                refreshToken = refresh,
+                expiresAt = nowMs + expiresInSec * 1000L,
+                accountId = extractedAccount.ifEmpty { previous?.accountId.orEmpty() },
+            )
+        }
+
+        /** Pure-Kotlin JWT `chatgpt_account_id` claim extraction (API 24+ & JVM safe). */
+        internal fun extractAccountId(jwt: String): String {
+            val segments = jwt.split('.')
+            if (segments.size < 2) return ""
+            return try {
+                val payloadBytes = decodeBase64Url(segments[1]) ?: return ""
+                val json = Json.parseToJsonElement(String(payloadBytes, Charsets.UTF_8)).jsonObject
+                val authClaims = json["https://api.openai.com/auth"] as? JsonObject
+                authClaims?.get("chatgpt_account_id")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+                    ?: json["chatgpt_account_id"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotEmpty() }
+                    ?: json["organizations"]?.jsonArray?.firstOrNull()?.jsonObject
+                        ?.get("id")?.jsonPrimitive?.contentOrNull
+                    ?: ""
+            } catch (_: Exception) {
+                ""
+            }
+        }
+
+        private fun decodeBase64Url(input: String): ByteArray? {
+            val clean = input.replace('-', '+').replace('_', '/').trimEnd('=')
+            if (clean.isEmpty()) return null
+            val alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+            val table = IntArray(128) { -1 }
+            alphabet.forEachIndexed { idx, ch -> table[ch.code] = idx }
+            val out = ByteArray((clean.length * 3) / 4)
+            var buffer = 0
+            var bits = 0
+            var outIdx = 0
+            for (ch in clean) {
+                val code = ch.code
+                if (code >= 128 || table[code] < 0) return null
+                buffer = (buffer shl 6) or table[code]
+                bits += 6
+                if (bits >= 8) {
+                    bits -= 8
+                    if (outIdx < out.size) {
+                        out[outIdx++] = ((buffer shr bits) and 0xFF).toByte()
+                    }
+                }
+            }
+            return out.copyOf(outIdx)
+        }
+    }
+}
+
+/**
+ * ChatGPT Codex device-code OAuth manager, ported from muesli-ios `ChatGPTAuthManager.swift`.
  *
- * Flow: loopback HTTP server on 127.0.0.1:1455 + Chrome Custom Tab to
- * auth.openai.com → authorization code → token exchange. Tokens are stored
- * in app-private SharedPreferences and refreshed on demand.
+ * Avoids a localhost loopback server on Android. Sessions are persisted atomically
+ * as encrypted JSON inside [SecretStore]. A process-wide generation counter ensures
+ * [signOut] immediately invalidates any in-flight sign-in or token refresh.
  */
 class ChatGptAuthManager(context: Context) {
 
     private val appContext = context.applicationContext
-    private val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val secretStore = SecretStore(appContext)
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
     companion object {
-        private const val TAG = "ChatGptAuth"
-        private const val PREFS_NAME = "muesli_chatgpt_auth"
-        private const val CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
-        private const val AUTH_URL = "https://auth.openai.com/oauth/authorize"
-        private const val TOKEN_URL = "https://auth.openai.com/oauth/token"
-        private const val CALLBACK_PORT = 1455
-        private const val REDIRECT_URI = "http://localhost:1455/auth/callback"
-        private const val SCOPES = "openid profile email offline_access"
-        private const val CALLBACK_TIMEOUT_MS = 300_000L
-    }
+        const val CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann"
+        const val DEVICE_USERCODE_URL = "https://auth.openai.com/api/accounts/deviceauth/usercode"
+        const val DEVICE_TOKEN_URL = "https://auth.openai.com/api/accounts/deviceauth/token"
+        const val OAUTH_TOKEN_URL = "https://auth.openai.com/oauth/token"
+        const val DEVICE_REDIRECT_URI = "https://auth.openai.com/deviceauth/callback"
+        private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 
-    val isAuthenticated: Boolean
-        get() = !prefs.getString("access_token", null).isNullOrEmpty()
-
-    fun signOut() {
-        prefs.edit().clear().apply()
-    }
-
-    /** Opens a Custom Tab for sign-in and waits for the loopback callback.
-     * Returns an error message on failure, null on success. */
-    suspend fun signIn(launcher: (Intent) -> Unit): String? = withContext(Dispatchers.IO) {
-        val verifier = randomBase64Url()
-        val challenge = sha256Base64Url(verifier)
-        val state = randomBase64Url()
-
-        val server = try {
-            // Loopback-only bind; soTimeout makes the 5-minute cap real —
-            // a bare blocking accept() ignores coroutine cancellation and
-            // would otherwise leak the port forever (causes "port in use"
-            // on the next attempt).
-            ServerSocket(CALLBACK_PORT, 50, java.net.InetAddress.getByName("127.0.0.1")).apply {
-                soTimeout = CALLBACK_TIMEOUT_MS.toInt()
-            }
-        } catch (e: Exception) {
-            return@withContext "Sign-in callback port ($CALLBACK_PORT) is already in use. Force-stop Muesli and try again."
-        }
-
-        try {
-            coroutineScope {
-                val callback = async {
-                    withTimeout(CALLBACK_TIMEOUT_MS) { awaitCallback(server, state) }
-                }
-
-                // Open in the user's full browser (Chrome), not an in-app tab:
-                // cookies/password managers are available and the loopback
-                // callback flow works identically.
-                val url = buildAuthorizeUrl(challenge, state)
-                val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                launcher(browserIntent)
-
-                val code = try {
-                    callback.await()
-                } catch (e: java.net.SocketTimeoutException) {
-                    return@coroutineScope "ChatGPT sign-in timed out after 5 minutes. Try again."
-                } catch (e: Exception) {
-                    return@coroutineScope "ChatGPT sign-in was cancelled."
-                }
-
-                when (val error = exchangeCode(code, verifier)) {
-                    null -> null
-                    else -> error
-                }
-            }
-        } finally {
-            try {
-                server.close()
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    /** Returns a valid access token (+ account id), refreshing when expired. */
-    suspend fun validAccessToken(): Pair<String, String> = withContext(Dispatchers.IO) {
-        val accessToken = prefs.getString("access_token", null)
-            ?: throw AuthException("Not signed in to ChatGPT.")
-        val accountId = prefs.getString("account_id", "") ?: ""
-        val expiresAt = prefs.getLong("expires_at", 0L)
-
-        if (expiresAt > System.currentTimeMillis() + 30_000) {
-            return@withContext accessToken to accountId
-        }
-
-        val refreshToken = prefs.getString("refresh_token", null)
-            ?: throw AuthException("Not signed in to ChatGPT.")
-
-        val body = FormBody.Builder()
-            .add("grant_type", "refresh_token")
-            .add("client_id", CLIENT_ID)
-            .add("refresh_token", refreshToken)
-            .build()
-        val response = http.newCall(Request.Builder().url(TOKEN_URL).post(body).build()).execute()
-        val responseBody = response.body?.string().orEmpty()
-        if (!response.isSuccessful) {
-            throw AuthException("ChatGPT token refresh failed: ${responseBody.take(300)}")
-        }
-        saveTokens(JSONObject(responseBody), fallbackRefresh = refreshToken)
-        (prefs.getString("access_token", null)!! to (prefs.getString("account_id", "") ?: ""))
+        // Shared across instances in-process so signOut() in Settings cancels
+        // an in-flight refresh in MeetingRecorderService/MeetingSummaryClient.
+        private val generation = AtomicLong(0L)
+        private val activeSignInId = AtomicReference<String?>(null)
+        private val refreshMutex = Mutex()
     }
 
     class AuthException(message: String) : Exception(message)
 
-    // ── loopback callback server ─────────────────────────────────────────
+    val isAuthenticated: Boolean
+        get() = loadSession() != null
 
-    private fun awaitCallback(server: ServerSocket, expectedState: String): String {
-        val socket: Socket = server.accept()
-        socket.soTimeout = 10_000
-        val reader = BufferedReader(InputStreamReader(socket.getInputStream()))
-        val requestLine = reader.readLine() ?: ""
-
-        fun respond(status: String, title: String, detail: String) {
-            val html = "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
-                "<style>body{font-family:sans-serif;background:#111214;color:#f5f5f7;display:flex;align-items:center;" +
-                "justify-content:center;height:100vh;margin:0;padding:24px;text-align:center}p{color:#a1a1aa}</style></head>" +
-                "<body><main><h1>$title</h1><p>$detail</p></main></body></html>"
-            val writer = PrintWriter(socket.getOutputStream(), true)
-            writer.print("HTTP/1.1 $status\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n$html")
-            writer.flush()
-        }
-
-        val path = requestLine.split(" ").getOrNull(1) ?: ""
-        val params = path.substringAfter('?', "")
-            .split('&')
-            .filter { it.contains('=') }
-            .associate {
-                val (k, v) = it.split('=', limit = 2)
-                k to URLDecoder.decode(v, Charsets.UTF_8)
-            }
-
-        return when {
-            params["state"] != expectedState -> {
-                respond("400 Bad Request", "Sign-in failed", "Security validation failed. Please try again.")
-                throw AuthException("ChatGPT sign-in failed security validation.")
-            }
-            params["code"].isNullOrEmpty() -> {
-                respond("400 Bad Request", "Sign-in failed", "ChatGPT did not return an authorization code.")
-                throw AuthException("ChatGPT sign-in did not return an authorization code.")
-            }
-            else -> {
-                respond("200 OK", "Signed in to Muesli", "You can close this window and return to Muesli.")
-                params["code"]!!
-            }
-        }
+    fun signOut() {
+        generation.incrementAndGet()
+        activeSignInId.set(null)
+        secretStore.clearChatGptSession()
     }
 
-    private fun buildAuthorizeUrl(challenge: String, state: String): String =
-        Uri.parse(AUTH_URL).buildUpon()
-            .appendQueryParameter("client_id", CLIENT_ID)
-            .appendQueryParameter("redirect_uri", REDIRECT_URI)
-            .appendQueryParameter("response_type", "code")
-            .appendQueryParameter("scope", SCOPES)
-            .appendQueryParameter("state", state)
-            .appendQueryParameter("code_challenge", challenge)
-            .appendQueryParameter("code_challenge_method", "S256")
-            .appendQueryParameter("id_token_add_organizations", "true")
-            .appendQueryParameter("codex_cli_simplified_flow", "true")
-            .appendQueryParameter("originator", "opencode")
-            .build()
-            .toString()
+    /**
+     * Runs the Codex device-code flow. Calls [onCode] on the main thread as soon as
+     * the user code is ready, then polls until approval, expiration, or cancellation.
+     *
+     * @return `null` on success, or a user-facing error message on failure.
+     */
+    suspend fun signInWithDeviceCode(onCode: (ChatGptDeviceCode) -> Unit): String? = withContext(Dispatchers.IO) {
+        val signInId = java.util.UUID.randomUUID().toString()
+        if (!activeSignInId.compareAndSet(null, signInId)) {
+            return@withContext "A ChatGPT sign-in is already in progress."
+        }
+        val epoch = generation.get()
 
-    // ── tokens ───────────────────────────────────────────────────────────
+        suspend fun checkActive() {
+            currentCoroutineContext().ensureActive()
+            if (generation.get() != epoch || activeSignInId.get() != signInId) {
+                throw CancellationException("ChatGPT sign-in was cancelled.")
+            }
+        }
 
-    private fun exchangeCode(code: String, verifier: String): String? {
-        return try {
-            val body = FormBody.Builder()
-                .add("grant_type", "authorization_code")
-                .add("client_id", CLIENT_ID)
-                .add("code", code)
-                .add("redirect_uri", REDIRECT_URI)
-                .add("code_verifier", verifier)
+        try {
+            val codeBody = buildJsonObject {
+                put("client_id", CLIENT_ID)
+            }.toString()
+            val codeRequest = Request.Builder()
+                .url(DEVICE_USERCODE_URL)
+                .post(codeBody.toRequestBody(JSON_MEDIA_TYPE))
+                .header("Content-Type", "application/json")
                 .build()
-            val response = http.newCall(Request.Builder().url(TOKEN_URL).post(body).build()).execute()
-            val responseBody = response.body?.string().orEmpty()
+
+            val deviceCode = http.newCall(codeRequest).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) {
+                    if (response.code == 403 || response.code == 404) {
+                        return@withContext "Device code sign-in is unavailable. Enable device code login in your ChatGPT security settings, or ask your workspace administrator."
+                    }
+                    return@withContext "ChatGPT sign-in failed (HTTP ${response.code}). Please try again."
+                }
+                ChatGptDeviceCode.decode(body, System.currentTimeMillis())
+            }
+
+            checkActive()
+            withContext(Dispatchers.Main) {
+                onCode(deviceCode)
+            }
+
+            while (System.currentTimeMillis() < deviceCode.expiresAt) {
+                checkActive()
+                val pollBody = buildJsonObject {
+                    put("device_auth_id", deviceCode.deviceAuthId)
+                    put("user_code", deviceCode.userCode)
+                }.toString()
+                val pollRequest = Request.Builder()
+                    .url(DEVICE_TOKEN_URL)
+                    .post(pollBody.toRequestBody(JSON_MEDIA_TYPE))
+                    .header("Content-Type", "application/json")
+                    .build()
+
+                val pollResult = http.newCall(pollRequest).execute().use { response ->
+                    val status = response.code
+                    val body = response.body?.string().orEmpty()
+                    Pair(status, body)
+                }
+
+                checkActive()
+                val now = System.currentTimeMillis()
+                if (now >= deviceCode.expiresAt) {
+                    return@withContext "This sign-in code expired. Please try again."
+                }
+
+                val (status, responseBody) = pollResult
+                if (status == 403 || status == 404) {
+                    val remaining = (deviceCode.expiresAt - now).coerceAtLeast(0L)
+                    val waitMs = min(deviceCode.intervalSec * 1000L, remaining).coerceAtLeast(100L)
+                    delay(waitMs)
+                    continue
+                }
+                if (status !in 200..299) {
+                    return@withContext "ChatGPT sign-in failed (HTTP $status). Please try again."
+                }
+
+                val json = Json.parseToJsonElement(responseBody).jsonObject
+                val authCode = json["authorization_code"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                val verifier = json["code_verifier"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (authCode.isEmpty() || verifier.isEmpty()) {
+                    return@withContext "ChatGPT returned an unexpected sign-in response."
+                }
+
+                val tokenRaw = requestToken(
+                    mapOf(
+                        "grant_type" to "authorization_code",
+                        "client_id" to CLIENT_ID,
+                        "code" to authCode,
+                        "code_verifier" to verifier,
+                        "redirect_uri" to DEVICE_REDIRECT_URI,
+                    ),
+                )
+                checkActive()
+                val session = ChatGptSession.decodeTokenResponse(tokenRaw, System.currentTimeMillis())
+                // Bump epoch before saving so any older in-flight refresh cannot overwrite this account.
+                generation.incrementAndGet()
+                secretStore.putChatGptSession(session.encode())
+                return@withContext null
+            }
+
+            "This sign-in code expired. Please try again."
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: AuthException) {
+            e.message ?: "ChatGPT sign-in failed. Please try again."
+        } catch (e: Exception) {
+            "ChatGPT sign-in failed: ${e.message ?: "network error"}"
+        } finally {
+            activeSignInId.compareAndSet(signInId, null)
+        }
+    }
+
+    /**
+     * Temporary compatibility overload for legacy callers (`SettingsTab`, `OnboardingScreen`)
+     * until `SummarySettingsSection` is wired into both screens. Uses device-code flow directly
+     * (no loopback server).
+     */
+    @Deprecated(
+        message = "Use signInWithDeviceCode(onCode: (ChatGptDeviceCode) -> Unit) via SummarySettingsSection.",
+    )
+    suspend fun signIn(launcher: (Intent) -> Unit): String? =
+        signInWithDeviceCode { code ->
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(code.verificationUrl))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            launcher(intent)
+        }
+
+    /** Returns a valid `(accessToken, accountId)` pair, refreshing atomically when expired. */
+    suspend fun validAccessToken(): Pair<String, String> = withContext(Dispatchers.IO) {
+        currentCoroutineContext().ensureActive()
+        val stored = loadSession() ?: throw AuthException("Sign in to ChatGPT to continue.")
+        if (stored.expiresAt > System.currentTimeMillis() + 30_000L) {
+            return@withContext stored.accessToken to stored.accountId
+        }
+        if (stored.refreshToken.isEmpty()) {
+            throw AuthException("Sign in to ChatGPT to continue.")
+        }
+
+        val epoch = generation.get()
+        refreshMutex.withLock {
+            currentCoroutineContext().ensureActive()
+            if (generation.get() != epoch) {
+                throw AuthException("Sign in to ChatGPT to continue.")
+            }
+            val latest = loadSession() ?: throw AuthException("Sign in to ChatGPT to continue.")
+            if (latest.expiresAt > System.currentTimeMillis() + 30_000L) {
+                return@withLock latest.accessToken to latest.accountId
+            }
+            if (latest.refreshToken.isEmpty()) {
+                throw AuthException("Sign in to ChatGPT to continue.")
+            }
+
+            val tokenRaw = requestToken(
+                mapOf(
+                    "grant_type" to "refresh_token",
+                    "client_id" to CLIENT_ID,
+                    "refresh_token" to latest.refreshToken,
+                ),
+            )
+            currentCoroutineContext().ensureActive()
+            if (generation.get() != epoch) {
+                throw AuthException("Sign in to ChatGPT to continue.")
+            }
+            val updated = ChatGptSession.decodeTokenResponse(
+                raw = tokenRaw,
+                nowMs = System.currentTimeMillis(),
+                previous = latest,
+            )
+            secretStore.putChatGptSession(updated.encode())
+            updated.accessToken to updated.accountId
+        }
+    }
+
+    private fun loadSession(): ChatGptSession? =
+        ChatGptSession.decodeStored(secretStore.getChatGptSession())
+
+    private fun requestToken(params: Map<String, String>): String {
+        val formBuilder = FormBody.Builder()
+        params.toSortedMap().forEach { (k, v) -> formBuilder.add(k, v) }
+        val request = Request.Builder()
+            .url(OAUTH_TOKEN_URL)
+            .post(formBuilder.build())
+            .build()
+        return http.newCall(request).execute().use { response ->
+            val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                Log.e(TAG, "token exchange failed: ${response.code} $responseBody")
-                return "ChatGPT token exchange failed (${response.code})."
+                throw AuthException("ChatGPT sign-in failed (HTTP ${response.code}). Please try again.")
             }
-            saveTokens(JSONObject(responseBody), fallbackRefresh = "")
-            null
-        } catch (e: Exception) {
-            Log.e(TAG, "token exchange error", e)
-            "ChatGPT token exchange failed: ${e.message}"
+            body
         }
-    }
-
-    private fun saveTokens(json: JSONObject, fallbackRefresh: String) {
-        val accessToken = json.getString("access_token")
-        val refreshToken = json.optString("refresh_token", fallbackRefresh)
-        val expiresIn = json.optLong("expires_in", 3600L)
-        prefs.edit()
-            .putString("access_token", accessToken)
-            .putString("refresh_token", refreshToken)
-            .putLong("expires_at", System.currentTimeMillis() + expiresIn * 1000)
-            .putString("account_id", extractAccountId(accessToken))
-            .apply()
-    }
-
-    /** Port of the iOS JWT account-id extraction (chatgpt_account_id / auth claims / org). */
-    private fun extractAccountId(jwt: String): String {
-        val segments = jwt.split('.')
-        if (segments.size < 2) return ""
-        return try {
-            var payload = segments[1].replace('-', '+').replace('_', '/')
-            while (payload.length % 4 != 0) payload += "="
-            val json = JSONObject(String(android.util.Base64.decode(payload, android.util.Base64.DEFAULT)))
-            json.optString("chatgpt_account_id").ifEmpty {
-                json.optJSONObject("https://api.openai.com/auth")?.optString("chatgpt_account_id")
-                    ?: json.optJSONArray("organizations")?.optJSONObject(0)?.optString("id")
-                    ?: ""
-            }
-        } catch (e: Exception) {
-            ""
-        }
-    }
-
-    // ── PKCE helpers ─────────────────────────────────────────────────────
-
-    private fun randomBase64Url(): String {
-        val bytes = ByteArray(32)
-        SecureRandom().nextBytes(bytes)
-        return android.util.Base64.encodeToString(bytes, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
-    }
-
-    private fun sha256Base64Url(input: String): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(input.toByteArray(Charsets.US_ASCII))
-        return android.util.Base64.encodeToString(digest, android.util.Base64.URL_SAFE or android.util.Base64.NO_PADDING or android.util.Base64.NO_WRAP)
     }
 }
