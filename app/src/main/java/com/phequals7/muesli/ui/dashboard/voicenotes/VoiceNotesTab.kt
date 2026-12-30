@@ -1,58 +1,122 @@
 package com.phequals7.muesli.ui.dashboard.voicenotes
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.provider.Settings
 import android.widget.Toast
-import androidx.compose.foundation.Image
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.AnnotatedString
-import com.phequals7.muesli.model.SpeechModels
-import androidx.compose.material3.LocalTextStyle
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.phequals7.muesli.R
 import com.phequals7.muesli.audio.AudioInputRouteManager
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.DictationResult
 import com.phequals7.muesli.data.entity.RecordingSession
 import com.phequals7.muesli.engine.SherpaOnnxEngine
+import com.phequals7.muesli.engine.SherpaRecognizerHolder
+import com.phequals7.muesli.engine.TranscriptionEngine
+import com.phequals7.muesli.model.ModelManager
+import com.phequals7.muesli.model.SpeechModels
+import com.phequals7.muesli.theme.LocalMuesliBottomBarClearance
 import com.phequals7.muesli.theme.MuesliCorners
 import com.phequals7.muesli.theme.MuesliSpacing
 import com.phequals7.muesli.theme.MuesliTheme
+import com.phequals7.muesli.theme.MuesliTypography
+import com.phequals7.muesli.theme.NunitoSansFontFamily
 import com.phequals7.muesli.ui.components.MuesliElapsedBadge
+import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.MuesliInlineWaveform
+import com.phequals7.muesli.ui.components.MuesliPrimaryButton
 import com.phequals7.muesli.ui.components.MuesliWaveformMode
+import com.phequals7.muesli.ui.components.muesliPressable
 import com.phequals7.muesli.utils.CustomWordMatcher
 import com.phequals7.muesli.utils.FillerWordFilter
 import kotlinx.coroutines.delay
@@ -60,37 +124,50 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlin.math.roundToInt
+
+private enum class CaptureMode(val title: String) {
+    QUICK_NOTE("Quick Note"),
+    NOTEPAD("Notepad"),
+}
 
 /**
  * Voice Notes home — port of the muesli-ios main screen (DictationView):
- * brand header, stats row, keep-mic-ready card, hero record card that
- * transforms into the live recording surface, and recent voice notes.
+ * flat raised stats row, hero recorder card with Quick Note / Notepad mode
+ * switcher, inline model + microphone capsules, smooth idle/recording controls,
+ * and recent voice notes with expandable 4-line previews.
  */
 @Composable
 fun VoiceNotesTab(
     store: SharedStore,
     onNavigateToSettings: () -> Unit,
+    onOpenInsights: () -> Unit = {},
+    onStartNotepad: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val colors = MuesliTheme.colors
+    val bottomClearance = LocalMuesliBottomBarClearance.current
 
     var dictationsList by remember { mutableStateOf(emptyList<DictationResult>()) }
     var meetingsList by remember { mutableStateOf(emptyList<RecordingSession>()) }
 
-    // Recording state (hero card transforms into the recording surface)
+    // Capture mode & model selection state
+    var captureMode by remember { mutableStateOf(CaptureMode.QUICK_NOTE) }
+    var selectedModelId by remember { mutableStateOf(SpeechModels.byId(store.selectedModelId).id) }
+
+    // Recording state (hero card transitions smoothly into live recording surface)
     var isRecording by remember { mutableStateOf(false) }
     var isTranscribing by remember { mutableStateOf(false) }
     var partialText by remember { mutableStateOf("") }
     var inputLevel by remember { mutableFloatStateOf(0f) }
     var elapsedSeconds by remember { mutableIntStateOf(0) }
-    var keepMicReady by remember { mutableStateOf(store.keepMicReady) }
 
-    var activeEngine by remember { mutableStateOf<com.phequals7.muesli.engine.TranscriptionEngine?>(null) }
+    var activeEngine by remember { mutableStateOf<TranscriptionEngine?>(null) }
     var recordingStartedAt by remember { mutableLongStateOf(0L) }
 
     LaunchedEffect(Unit) {
+        selectedModelId = SpeechModels.byId(store.selectedModelId).id
         launch { store.getDictationResultsFlow().collect { dictationsList = it } }
         launch { store.getRecordingSessionsFlow().collect { meetingsList = it } }
     }
@@ -104,6 +181,8 @@ fun VoiceNotesTab(
     }
 
     fun startDictation() {
+        if (isRecording || isTranscribing) return
+        MuesliHaptics.dictationStart(view)
         isRecording = true
         isTranscribing = false
         partialText = ""
@@ -129,7 +208,7 @@ fun VoiceNotesTab(
                             DictationResult(
                                 text = processed,
                                 engineIdentifier = SpeechModels.selected(context).id,
-                                durationMs = System.currentTimeMillis() - recordingStartedAt
+                                durationMs = System.currentTimeMillis() - recordingStartedAt,
                             )
                         )
                     }
@@ -143,11 +222,13 @@ fun VoiceNotesTab(
                 isRecording = false
                 isTranscribing = false
                 activeEngine = null
-            }
+            },
         )
     }
 
     fun stopDictation() {
+        if (!isRecording || isTranscribing) return
+        MuesliHaptics.dictationStop(view)
         isTranscribing = true
         activeEngine?.stopListening()
     }
@@ -157,376 +238,273 @@ fun VoiceNotesTab(
         activeEngine = null
         isRecording = false
         isTranscribing = false
+        partialText = ""
+        inputLevel = 0f
+    }
+
+    fun handlePrimaryStart() {
+        when (captureMode) {
+            CaptureMode.QUICK_NOTE -> startDictation()
+            CaptureMode.NOTEPAD -> {
+                if (onStartNotepad != null) {
+                    MuesliHaptics.dictationStart(view)
+                    onStartNotepad()
+                } else {
+                    Toast.makeText(
+                        context,
+                        "Notepad mode is coming in the next step",
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            }
+        }
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(MuesliSpacing.s16),
-        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)
+        contentPadding = PaddingValues(
+            start = MuesliSpacing.s16,
+            end = MuesliSpacing.s16,
+            top = MuesliSpacing.s16,
+            bottom = MuesliSpacing.s16 + bottomClearance,
+        ),
+        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16),
     ) {
-        // ── Brand header ────────────────────────────────────────────────
-        item {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12)
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_muesli_logo),
-                    contentDescription = "Muesli logo",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(MuesliCorners.medium))
-                )
-                Column {
-                    Text(
-                        "muesli",
-                        color = colors.textPrimary,
-                        fontSize = 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.4).sp
-                    )
-                    Text(
-                        "Local-first voice notes",
-                        color = colors.textSecondary,
-                        fontSize = 13.sp
-                    )
-                }
-            }
-        }
-
-        // ── Stats row ───────────────────────────────────────────────────
+        // ── Stats row (tap opens Insights) ─────────────────────────────
         item {
             val stats = remember(dictationsList, meetingsList) {
                 computeStats(dictationsList, meetingsList)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8)) {
-                StatCard(
+            val wpmText = if (stats.wpm > 0) "${stats.wpm}" else "—"
+            val rowInteraction = remember { MutableInteractionSource() }
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .muesliPressable(scale = 0.98f, interactionSource = rowInteraction)
+                    .clickable(
+                        interactionSource = rowInteraction,
+                        indication = null,
+                        role = Role.Button,
+                        onClick = onOpenInsights,
+                    )
+                    .semantics(mergeDescendants = true) {
+                        contentDescription =
+                            "Stats: ${stats.streakDays} day streak, ${formatWordCount(stats.totalWords)} words, $wpmText words per minute, ${stats.meetingCount} meetings. Tap for insights."
+                    },
+            ) {
+                StatTile(
                     icon = Icons.Default.LocalFireDepartment,
-                    iconTint = Color(0xFFFF9F43),
+                    iconTint = Color(0xFFFF9F2D),
                     value = "${stats.streakDays}",
                     label = "streak",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
                 )
-                StatCard(
+                StatTile(
                     icon = Icons.Default.GraphicEq,
-                    iconTint = colors.brandBlue,
+                    iconTint = colors.accent,
                     value = formatWordCount(stats.totalWords),
                     label = "words",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
                 )
-                StatCard(
+                StatTile(
                     icon = Icons.Default.Speed,
-                    iconTint = colors.syncGreen,
-                    value = if (stats.wpm > 0) "${stats.wpm}" else "—",
+                    iconTint = colors.success,
+                    value = wpmText,
                     label = "WPM",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
                 )
-                StatCard(
+                StatTile(
                     icon = Icons.Default.Groups,
                     iconTint = colors.accent,
                     value = "${stats.meetingCount}",
                     label = "meetings",
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(1f),
                 )
             }
         }
 
-        // ── Keep mic ready ──────────────────────────────────────────────
+        // ── Hero recorder card ─────────────────────────────────────────
         item {
+            val isCaptureActive = isRecording || isTranscribing
             MuesliSurfaceCard {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
-                    modifier = Modifier.padding(MuesliSpacing.s16)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(MuesliSpacing.s16),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(40.dp)
-                            .clip(CircleShape)
-                            .background(colors.brandBlueSubtle),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(Icons.Default.Mic, contentDescription = null, tint = colors.accent)
-                    }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Keep mic ready", color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "The keyboard prewarms when it opens — recording starts only when you tap the mic.",
-                            color = colors.textSecondary,
-                            fontSize = 12.sp
-                        )
-                    }
-                    Switch(
-                        checked = keepMicReady,
-                        onCheckedChange = {
-                            keepMicReady = it
-                            store.keepMicReady = it
-                        }
+                    CaptureModeSelector(
+                        selected = captureMode,
+                        enabled = !isCaptureActive,
+                        onSelect = { captureMode = it },
                     )
-                }
-            }
-        }
 
-        // ── Hero record card ────────────────────────────────────────────
-        item {
-            MuesliSurfaceCard {
-                if (!isRecording) {
-                    // Idle hero (iOS "Voice Note / Ready" card)
-                    Column(modifier = Modifier.padding(MuesliSpacing.s20)) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Voice Note", color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-                                Text("Ready", color = colors.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            }
-                            MicSourcePill(store)
-                        }
-
-                        // Big gradient mic button with halo ring (iOS hero)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = MuesliSpacing.s24)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(104.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.accent.copy(alpha = 0.10f))
+                    AnimatedContent(
+                        targetState = isCaptureActive,
+                        transitionSpec = {
+                            (fadeIn(tween(200)) + scaleIn(tween(220), initialScale = 0.97f))
+                                .togetherWith(fadeOut(tween(150)) + scaleOut(tween(150), targetScale = 0.98f))
+                        },
+                        label = "hero-recorder-state",
+                    ) { active ->
+                        if (!active) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                                // Inline readiness model switcher + mic route capsules
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
                                     modifier = Modifier
-                                        .size(84.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.accent.copy(alpha = 0.16f))
+                                        .fillMaxWidth()
+                                        .heightIn(min = 40.dp),
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(68.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(colors.brandBlue, colors.accent)
-                                                )
-                                            )
-                                            .clickable { startDictation() }
-                                    ) {
-                                        Icon(
-                                            Icons.Default.Mic,
-                                            contentDescription = "Start Voice Note",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(30.dp)
-                                        )
-                                    }
+                                    ReadyModelCapsule(
+                                        selectedModelId = selectedModelId,
+                                        onModelSelected = { modelId ->
+                                            selectedModelId = modelId
+                                            store.selectedModelId = modelId
+                                            SherpaRecognizerHolder.reset()
+                                        },
+                                        onNavigateToSettings = onNavigateToSettings,
+                                    )
+                                    Spacer(modifier = Modifier.weight(1f))
+                                    MicSourcePill(store = store)
+                                }
+
+                                // Primary 56dp rounded-rect Start button
+                                MuesliPrimaryButton(
+                                    onClick = ::handlePrimaryStart,
+                                    containerColor = colors.accent,
+                                    contentColor = colors.onAccent,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 56.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Mic,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                    Spacer(modifier = Modifier.width(MuesliSpacing.s12))
+                                    Text(
+                                        text = when (captureMode) {
+                                            CaptureMode.QUICK_NOTE -> "Start Quick Note"
+                                            CaptureMode.NOTEPAD -> "Start Notepad"
+                                        },
+                                        style = MuesliTypography.headline,
+                                        maxLines = 1,
+                                    )
                                 }
                             }
-                        }
-
-                        Text(
-                            "Start Voice Note",
-                            color = colors.textPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.align(Alignment.CenterHorizontally)
-                        )
-
-                        // Engine footer → Settings (iOS "Long mode" row slot)
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = MuesliSpacing.s20)
-                                .clip(RoundedCornerShape(MuesliCorners.small))
-                                .clickable { onNavigateToSettings() }
-                                .padding(vertical = MuesliSpacing.s4)
-                        ) {
-                            Icon(
-                                Icons.Default.GraphicEq,
-                                contentDescription = null,
-                                tint = colors.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                engineDisplayName(SpeechModels.selected(context).shortName),
-                                color = colors.textSecondary,
-                                fontSize = 13.sp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                Icons.Default.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = colors.textTertiary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                } else {
-                    // Recording surface (hero card becomes the live view).
-                    // Layout mirrors the iOS recording hero: status + elapsed,
-                    // mic pill, waveform inside a raised container with the
-                    // "Listening" caption, red halo stop button, discard pill.
-                    Column(
-                        modifier = Modifier.padding(MuesliSpacing.s20),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Voice Note", color = colors.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-                                Text(
-                                    if (isTranscribing) "Transcribing" else "Recording",
-                                    color = if (isTranscribing) colors.transcribing else colors.accent,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                            MuesliElapsedBadge(
-                                elapsedSeconds = elapsedSeconds,
-                                color = if (isTranscribing) colors.transcribing else colors.recording
-                            )
-                        }
-
-                        // Mic source pill stays visible while recording (iOS parity)
-                        MicSourcePill(
-                            store = store,
-                            modifier = Modifier
-                                .align(Alignment.End)
-                                .padding(top = MuesliSpacing.s8)
-                        )
-
-                        // Waveform inside a raised container, "Listening" caption below
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = MuesliSpacing.s16)
-                                .clip(RoundedCornerShape(MuesliCorners.large))
-                                .background(colors.surfacePrimary)
-                                .padding(vertical = MuesliSpacing.s20, horizontal = MuesliSpacing.s12)
-                        ) {
-                            MuesliInlineWaveform(
-                                mode = if (isTranscribing) MuesliWaveformMode.Waiting else MuesliWaveformMode.Level,
-                                color = if (isTranscribing) colors.transcribing else colors.brandBlue,
-                                level = if (isTranscribing) null else inputLevel,
-                                barCount = 32,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(56.dp)
-                            )
-                            Spacer(modifier = Modifier.height(MuesliSpacing.s12))
-                            Text(
-                                if (isTranscribing) partialText.ifEmpty { "Transcribing" } else "Listening",
-                                color = colors.textSecondary,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        // Red halo stop button (iOS recording hero parity)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = MuesliSpacing.s8)
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(104.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.destructive.copy(alpha = 0.10f))
+                        } else {
+                            val activeStatusColor = if (isTranscribing) colors.transcribing else colors.recording
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16),
                             ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
+                                // Raised waveform + elapsed badge surface
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier
-                                        .size(84.dp)
-                                        .clip(CircleShape)
-                                        .background(colors.destructive.copy(alpha = 0.16f))
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(MuesliCorners.medium))
+                                        .background(colors.surfacePrimary)
+                                        .padding(
+                                            horizontal = MuesliSpacing.s12,
+                                            vertical = MuesliSpacing.s12,
+                                        ),
                                 ) {
-                                    Box(
-                                        contentAlignment = Alignment.Center,
-                                        modifier = Modifier
-                                            .size(68.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                Brush.verticalGradient(
-                                                    listOf(colors.destructive.copy(alpha = 0.9f), colors.destructive)
-                                                )
-                                            )
-                                            .clickable { stopDictation() }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.fillMaxWidth(),
                                     ) {
-                                        Icon(
-                                            Icons.Default.Stop,
-                                            contentDescription = "Stop Recording",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(28.dp)
+                                        Text(
+                                            text = if (isTranscribing) "Transcribing" else "Recording",
+                                            style = MuesliTypography.captionMedium,
+                                            color = activeStatusColor,
+                                        )
+                                        Spacer(modifier = Modifier.weight(1f))
+                                        MuesliElapsedBadge(
+                                            elapsedSeconds = elapsedSeconds,
+                                            color = activeStatusColor,
                                         )
                                     }
+
+                                    Spacer(modifier = Modifier.height(MuesliSpacing.s8))
+
+                                    MuesliInlineWaveform(
+                                        mode = if (isTranscribing) MuesliWaveformMode.Waiting else MuesliWaveformMode.Level,
+                                        color = if (isTranscribing) colors.transcribing else colors.brandBlue,
+                                        level = if (isTranscribing) null else inputLevel,
+                                        barCount = 36,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(48.dp),
+                                    )
+
+                                    Spacer(modifier = Modifier.height(MuesliSpacing.s8))
+
+                                    Text(
+                                        text = when {
+                                            partialText.isNotBlank() -> partialText
+                                            isTranscribing -> "Finalizing transcript…"
+                                            else -> "Listening"
+                                        },
+                                        style = MuesliTypography.captionMedium,
+                                        color = colors.textSecondary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+
+                                // Circular 64dp Discard + Stop Recording controls
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s24),
+                                    verticalAlignment = Alignment.Top,
+                                    modifier = Modifier.padding(top = MuesliSpacing.s4),
+                                ) {
+                                    RecordingCircleControl(
+                                        title = "Discard",
+                                        icon = Icons.Default.Close,
+                                        containerColor = colors.destructive,
+                                        pulses = false,
+                                        enabled = true,
+                                        onClick = ::cancelDictation,
+                                    )
+                                    RecordingCircleControl(
+                                        title = if (isTranscribing) "Finishing…" else "Stop Recording",
+                                        icon = Icons.Default.Stop,
+                                        containerColor = colors.recordingStop,
+                                        pulses = isRecording && !isTranscribing,
+                                        enabled = !isTranscribing,
+                                        onClick = ::stopDictation,
+                                    )
                                 }
                             }
-                        }
-                        Text(
-                            "Stop Recording",
-                            color = colors.destructive,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = MuesliSpacing.s8)
-                        )
-
-                        // Discard Recording: full-width destructive-outlined pill
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = MuesliSpacing.s16)
-                                .clip(RoundedCornerShape(MuesliCorners.medium))
-                                .background(colors.destructiveSubtle)
-                                .border(1.dp, colors.destructive.copy(alpha = 0.35f), RoundedCornerShape(MuesliCorners.medium))
-                                .clickable { cancelDictation() }
-                                .padding(vertical = MuesliSpacing.s12)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Close,
-                                contentDescription = null,
-                                tint = colors.destructive,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(MuesliSpacing.s8))
-                            Text(
-                                "Discard Recording",
-                                color = colors.destructive,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
                         }
                     }
                 }
             }
         }
 
-        // ── Recent voice notes ──────────────────────────────────────────
+        // ── Recent voice notes ─────────────────────────────────────────
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Recent Voice Notes", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-                    Text(
-                        "${dictationsList.size} saved",
-                        color = colors.textSecondary,
-                        fontSize = 12.sp
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Recent Voice Notes",
+                    style = MuesliTypography.title3,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "${dictationsList.size} saved",
+                    style = MuesliTypography.caption,
+                    color = colors.textSecondary,
+                )
             }
         }
 
@@ -537,17 +515,26 @@ fun VoiceNotesTab(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(MuesliSpacing.s24)
+                            .padding(MuesliSpacing.s24),
                     ) {
                         Icon(
-                            Icons.Default.GraphicEq,
+                            imageVector = Icons.Default.GraphicEq,
                             contentDescription = null,
                             tint = colors.textTertiary,
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(36.dp),
                         )
                         Spacer(modifier = Modifier.height(MuesliSpacing.s8))
-                        Text("No voice notes yet", color = colors.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                        Text("Tap the microphone to record your first note.", color = colors.textSecondary, fontSize = 12.sp)
+                        Text(
+                            text = "No voice notes yet",
+                            style = MuesliTypography.headline,
+                            color = colors.textPrimary,
+                        )
+                        Spacer(modifier = Modifier.height(MuesliSpacing.s4))
+                        Text(
+                            text = "Tap Start Quick Note to record your first note.",
+                            style = MuesliTypography.caption,
+                            color = colors.textSecondary,
+                        )
                     }
                 }
             }
@@ -555,7 +542,7 @@ fun VoiceNotesTab(
             items(dictationsList, key = { it.id }) { item ->
                 VoiceNoteRow(
                     item = item,
-                    onDelete = { id -> scope.launch { store.deleteDictationResult(id) } }
+                    onDelete = { id -> scope.launch { store.deleteDictationResult(id) } },
                 )
             }
         }
@@ -564,10 +551,317 @@ fun VoiceNotesTab(
 
 // ─────────────────────────── components ───────────────────────────
 
+@Composable
+private fun CaptureModeSelector(
+    selected: CaptureMode,
+    enabled: Boolean,
+    onSelect: (CaptureMode) -> Unit,
+) {
+    val colors = MuesliTheme.colors
+    val containerShape = RoundedCornerShape(MuesliCorners.medium)
+    val pillShape = RoundedCornerShape(9.dp)
+    val modes = CaptureMode.entries
+    val selectedIndex = modes.indexOf(selected)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .widthIn(max = 240.dp)
+            .fillMaxWidth()
+            .height(38.dp)
+            .alpha(if (enabled) 1f else 0.5f)
+            .clip(containerShape)
+            .background(colors.surfacePrimary, containerShape)
+            .padding(3.dp),
+    ) {
+        val segmentWidth = maxWidth / modes.size
+        val pillOffset by animateDpAsState(
+            targetValue = segmentWidth * selectedIndex,
+            animationSpec = spring(
+                dampingRatio = 0.82f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+            label = "capture-mode-pill",
+        )
+
+        Box(
+            modifier = Modifier
+                .offset(x = pillOffset)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(pillShape)
+                .background(colors.backgroundRaised, pillShape)
+                .border(0.5.dp, colors.surfaceBorder, pillShape),
+        )
+
+        Row(modifier = Modifier.fillMaxSize()) {
+            modes.forEach { mode ->
+                val isSelected = mode == selected
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clip(pillShape)
+                        .clickable(
+                            enabled = enabled,
+                            role = Role.Tab,
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { onSelect(mode) },
+                        ),
+                ) {
+                    Text(
+                        text = mode.title,
+                        style = MuesliTypography.captionMedium,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (isSelected) colors.textPrimary else colors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReadyModelCapsule(
+    selectedModelId: String,
+    onModelSelected: (String) -> Unit,
+    onNavigateToSettings: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MuesliTheme.colors
+    var expanded by remember { mutableStateOf(false) }
+    var downloadedModels by remember { mutableStateOf(emptyList<com.phequals7.muesli.model.SpeechModel>()) }
+
+    val selectedModel = remember(selectedModelId) { SpeechModels.byId(selectedModelId) }
+    val selectedDownloaded = remember(selectedModelId, expanded) {
+        ModelManager(context, selectedModel).isDownloaded()
+    }
+
+    LaunchedEffect(expanded, selectedModelId) {
+        downloadedModels = SpeechModels.all.filter { ModelManager(context, it).isDownloaded() }
+    }
+
+    Box {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            modifier = Modifier
+                .height(36.dp)
+                .muesliPressable(scale = 0.96f)
+                .clip(CircleShape)
+                .background(colors.accent.copy(alpha = 0.10f), CircleShape)
+                .border(1.dp, colors.accent.copy(alpha = 0.28f), CircleShape)
+                .clickable {
+                    downloadedModels = SpeechModels.all.filter { ModelManager(context, it).isDownloaded() }
+                    expanded = true
+                }
+                .padding(horizontal = 10.dp)
+                .semantics { contentDescription = "Transcription model: ${selectedModel.displayName}" },
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(if (selectedDownloaded) colors.success else colors.textTertiary),
+            )
+            Text(
+                text = selectedModel.shortName,
+                style = MuesliTypography.captionMedium,
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = colors.textSecondary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = colors.backgroundRaised,
+        ) {
+            if (downloadedModels.isEmpty()) {
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(
+                                text = "No models downloaded",
+                                style = MuesliTypography.captionMedium,
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = "Open Settings to download a model",
+                                style = MuesliTypography.caption,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        onNavigateToSettings()
+                    },
+                )
+            } else {
+                Text(
+                    text = "Ready models",
+                    style = MuesliTypography.caption,
+                    color = colors.textTertiary,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                )
+                downloadedModels.forEach { model ->
+                    val isSelected = model.id == SpeechModels.byId(selectedModelId).id
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = model.displayName,
+                                style = MuesliTypography.callout,
+                                color = colors.textPrimary,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            )
+                        },
+                        trailingIcon = {
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        },
+                        onClick = {
+                            expanded = false
+                            onModelSelected(model.id)
+                        },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecordingCircleControl(
+    title: String,
+    icon: ImageVector,
+    containerColor: Color,
+    pulses: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    val context = LocalContext.current
+    val colors = MuesliTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
+    val reduceMotion = remember(context) {
+        runCatching {
+            Settings.Global.getFloat(
+                context.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE,
+                1f,
+            ) == 0f
+        }.getOrDefault(false)
+    }
+
+    val pulseScale = if (pulses && !reduceMotion) {
+        val transition = rememberInfiniteTransition(label = "stop-button-pulse")
+        val value by transition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "stop-button-halo-scale",
+        )
+        value
+    } else {
+        1f
+    }
+
+    val haloAlpha = if (pulses && !reduceMotion) {
+        val transition = rememberInfiniteTransition(label = "stop-button-halo")
+        val value by transition.animateFloat(
+            initialValue = 0.24f,
+            targetValue = 0.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "stop-button-halo-alpha",
+        )
+        value
+    } else {
+        0f
+    }
+
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
+        modifier = Modifier
+            .widthIn(min = 104.dp)
+            .alpha(if (enabled) 1f else 0.55f),
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.size(72.dp),
+        ) {
+            if (haloAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .size(64.dp)
+                        .graphicsLayer {
+                            scaleX = pulseScale
+                            scaleY = pulseScale
+                        }
+                        .clip(CircleShape)
+                        .background(containerColor.copy(alpha = haloAlpha), CircleShape),
+                )
+            }
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .size(64.dp)
+                    .muesliPressable(
+                        scale = 0.92f,
+                        interactionSource = if (enabled) interactionSource else null,
+                    )
+                    .clip(CircleShape)
+                    .background(containerColor, CircleShape)
+                    .clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        enabled = enabled,
+                        role = Role.Button,
+                        onClick = onClick,
+                    ),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = Color.White,
+                    modifier = Modifier.size(24.dp),
+                )
+            }
+        }
+        Text(
+            text = title,
+            style = MuesliTypography.captionMedium,
+            color = colors.textPrimary,
+            maxLines = 1,
+        )
+    }
+}
+
 /**
- * Mic source pill shown on the hero card (idle and recording). Displays the
- * live input route from [AudioInputRouteManager] and opens a chooser for the
- * RecordingMicrophonePreference (iOS mic source pill parity).
+ * Mic source capsule shown on the hero card. Displays the live input route from
+ * [AudioInputRouteManager] and opens a chooser for the microphone preference.
  */
 @Composable
 private fun MicSourcePill(
@@ -584,25 +878,39 @@ private fun MicSourcePill(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         modifier = modifier
-            .clip(RoundedCornerShape(MuesliCorners.small))
-            .background(colors.surfacePrimary)
+            .height(36.dp)
+            .muesliPressable(scale = 0.96f)
+            .clip(CircleShape)
+            .background(colors.surfacePrimary, CircleShape)
             .clickable { showChooser = true }
-            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp),
     ) {
         Icon(
-            Icons.Default.Mic,
+            imageVector = Icons.Default.Mic,
             contentDescription = null,
             tint = colors.textSecondary,
-            modifier = Modifier.size(13.dp)
+            modifier = Modifier.size(14.dp),
         )
-        Text(routeManager.currentRouteLabel(pref), color = colors.textSecondary, fontSize = 11.sp)
+        Text(
+            text = routeManager.currentRouteLabel(pref),
+            style = MuesliTypography.captionMedium,
+            color = colors.textSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 
     if (showChooser) {
         AlertDialog(
             onDismissRequest = { showChooser = false },
             containerColor = colors.backgroundRaised,
-            title = { Text("Recording Microphone", color = colors.textPrimary) },
+            title = {
+                Text(
+                    text = "Recording Microphone",
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                )
+            },
             text = {
                 Column {
                     AudioInputRouteManager.MicPreference.entries.forEach { option ->
@@ -617,27 +925,27 @@ private fun MicSourcePill(
                                     store.micPreference = option.id
                                     showChooser = false
                                 }
-                                .padding(vertical = 10.dp)
+                                .padding(horizontal = MuesliSpacing.s8, vertical = 10.dp),
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    option.label,
+                                    text = option.label,
+                                    style = MuesliTypography.callout,
                                     color = if (available) colors.textPrimary else colors.textTertiary,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (option == pref) FontWeight.SemiBold else FontWeight.Normal
+                                    fontWeight = if (option == pref) FontWeight.SemiBold else FontWeight.Normal,
                                 )
                                 Text(
-                                    micOptionSubtitle(routeManager, option),
+                                    text = micOptionSubtitle(routeManager, option),
+                                    style = MuesliTypography.caption,
                                     color = colors.textSecondary,
-                                    fontSize = 11.sp
                                 )
                             }
                             if (option == pref) {
                                 Icon(
-                                    Icons.Default.Mic,
-                                    contentDescription = null,
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Selected",
                                     tint = colors.accent,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(18.dp),
                                 )
                             }
                         }
@@ -648,7 +956,7 @@ private fun MicSourcePill(
                 TextButton(onClick = { showChooser = false }) {
                     Text("Cancel", color = colors.textSecondary)
                 }
-            }
+            },
         )
     }
 }
@@ -666,7 +974,7 @@ private fun micOptionSubtitle(
 }
 
 @Composable
-private fun StatCard(
+private fun StatTile(
     icon: ImageVector,
     iconTint: Color,
     value: String,
@@ -674,125 +982,251 @@ private fun StatCard(
     modifier: Modifier = Modifier,
 ) {
     val colors = MuesliTheme.colors
-    MuesliSurfaceCard(modifier = modifier) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4, Alignment.CenterVertically),
+        modifier = modifier
+            .heightIn(min = 68.dp)
+            .clip(RoundedCornerShape(MuesliCorners.medium))
+            .background(colors.backgroundRaised, RoundedCornerShape(MuesliCorners.medium))
+            .padding(horizontal = 6.dp, vertical = 8.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = iconTint,
+            modifier = Modifier.size(16.dp),
+        )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = MuesliSpacing.s12, horizontal = MuesliSpacing.s4)
+            verticalArrangement = Arrangement.spacedBy(1.dp),
         ) {
-            Icon(icon, contentDescription = null, tint = iconTint, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.height(6.dp))
+            AnimatedContent(
+                targetState = value,
+                transitionSpec = {
+                    (slideInVertically(tween(180)) { it / 2 } + fadeIn(tween(180)))
+                        .togetherWith(slideOutVertically(tween(140)) { -it / 2 } + fadeOut(tween(120)))
+                },
+                label = "stat-tile-value",
+            ) { displayValue ->
+                Text(
+                    text = displayValue,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    softWrap = false,
+                    style = MuesliTypography.title3.copy(
+                        fontFamily = NunitoSansFontFamily,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 21.sp,
+                        lineHeight = 24.sp,
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+            }
             Text(
-                value,
-                color = colors.textPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = (-0.2).sp,
-                style = LocalTextStyle.current.copy(fontFeatureSettings = "tnum"),
+                text = label,
+                style = MuesliTypography.caption,
+                color = colors.textSecondary,
+                maxLines = 1,
+                softWrap = false,
             )
-            Text(label, color = colors.textSecondary, fontSize = 11.sp, letterSpacing = 0.2.sp)
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun VoiceNoteRow(
     item: DictationResult,
     onDelete: (String) -> Unit,
 ) {
     val context = LocalContext.current
-    val clipboardManager = LocalClipboardManager.current
     val colors = MuesliTheme.colors
 
+    var menuExpanded by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var expanded by remember(item.id) { mutableStateOf(false) }
+    var hasOverflow by remember(item.id, item.text) { mutableStateOf(false) }
+
+    fun copyText() {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboard?.setPrimaryClip(ClipData.newPlainText("Voice Note", item.text))
+        Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
+    }
+
     MuesliSurfaceCard {
-        Row(modifier = Modifier.fillMaxWidth()) {
-            // iOS-style accent rail on the leading edge
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+                .combinedClickable(
+                    onClick = {
+                        if (hasOverflow || expanded) expanded = !expanded
+                    },
+                    onLongClick = { menuExpanded = true },
+                ),
+        ) {
+            // Inset 3dp rounded accent rail on the leading edge
             Box(
                 modifier = Modifier
+                    .padding(vertical = MuesliSpacing.s12)
                     .width(3.dp)
-                    .heightIn(min = 64.dp)
                     .fillMaxHeight()
-                    .background(colors.accent)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(colors.accent),
             )
-            Column(modifier = Modifier.padding(MuesliSpacing.s12).weight(1f)) {
+
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(
+                        start = MuesliSpacing.s12,
+                        end = MuesliSpacing.s8,
+                        top = MuesliSpacing.s12,
+                        bottom = MuesliSpacing.s12,
+                    ),
+            ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
-                        text = SimpleDateFormat("d MMM yyyy 'at' h:mm a", Locale.getDefault()).format(Date(item.createdAt)),
+                        text = SimpleDateFormat("d MMM yyyy 'at' h:mm a", Locale.getDefault())
+                            .format(Date(item.createdAt)),
+                        style = MuesliTypography.captionMedium,
                         color = colors.textSecondary,
-                        fontSize = 11.sp,
-                        modifier = Modifier.weight(1f)
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
                     )
-                    Icon(
-                        imageVector = Icons.Default.ContentCopy,
-                        contentDescription = "Copy",
-                        tint = colors.textSecondary,
-                        modifier = Modifier
-                            .size(17.dp)
-                            .clickable {
-                                clipboardManager.setText(AnnotatedString(item.text))
-                                Toast.makeText(context, "Copied to clipboard", Toast.LENGTH_SHORT).show()
-                            }
-                    )
-                    Spacer(modifier = Modifier.width(MuesliSpacing.s12))
-                    Icon(
-                        imageVector = Icons.Default.Delete,
-                        contentDescription = "Delete",
-                        tint = colors.destructive.copy(alpha = 0.7f),
-                        modifier = Modifier
-                            .size(17.dp)
-                            .clickable { onDelete(item.id) }
-                    )
+                    Box {
+                        IconButton(
+                            onClick = { menuExpanded = true },
+                            modifier = Modifier.size(32.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Voice note actions",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            containerColor = colors.backgroundRaised,
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Copy", color = colors.textPrimary) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.ContentCopy,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    copyText()
+                                },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Delete", color = colors.destructive) },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Delete,
+                                        contentDescription = null,
+                                        tint = colors.destructive,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    showDeleteConfirm = true
+                                },
+                            )
+                        }
+                    }
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                var expanded by remember { mutableStateOf(false) }
-                var hasOverflow by remember { mutableStateOf(false) }
+
+                Spacer(modifier = Modifier.height(MuesliSpacing.s4))
+
                 Text(
                     text = item.text,
+                    style = MuesliTypography.transcript,
                     color = colors.textPrimary,
-                    fontSize = 14.sp,
-                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                    maxLines = if (expanded) Int.MAX_VALUE else 4,
                     overflow = TextOverflow.Ellipsis,
-                    onTextLayout = { if (!expanded) hasOverflow = it.hasVisualOverflow }
+                    onTextLayout = { if (!expanded) hasOverflow = it.hasVisualOverflow },
+                    modifier = Modifier.padding(end = MuesliSpacing.s8),
                 )
-                // iOS parity: expand affordance only when the text actually truncates
+
                 if (hasOverflow || expanded) {
                     Text(
-                        text = if (expanded) "Show less" else "Show more",
+                        text = if (expanded) "Show less" else "Read more",
+                        style = MuesliTypography.captionMedium,
                         color = colors.accent,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .padding(top = MuesliSpacing.s4)
                             .clip(RoundedCornerShape(MuesliCorners.small))
                             .clickable { expanded = !expanded }
-                            .padding(vertical = MuesliSpacing.s4)
+                            .padding(vertical = MuesliSpacing.s4),
                     )
                 }
             }
         }
     }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            containerColor = colors.backgroundRaised,
+            title = {
+                Text(
+                    text = "Delete voice note?",
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                )
+            },
+            text = {
+                Text(
+                    text = "This removes the voice note from local history.",
+                    style = MuesliTypography.callout,
+                    color = colors.textSecondary,
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(item.id)
+                    },
+                ) {
+                    Text("Delete", color = colors.destructive, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel", color = colors.textSecondary)
+                }
+            },
+        )
+    }
 }
 
+/**
+ * Legacy helper kept in `ui.dashboard.voicenotes` so existing callers in
+ * MeetingsTab / SettingsTab continue compiling without modification.
+ * Delegates to [com.phequals7.muesli.ui.components.MuesliSurfaceCard].
+ */
 @Composable
 fun MuesliSurfaceCard(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit,
 ) {
-    val colors = MuesliTheme.colors
-    Card(
-        colors = CardDefaults.cardColors(containerColor = colors.backgroundRaised),
-        shape = RoundedCornerShape(MuesliCorners.large),
-        modifier = modifier
-            .fillMaxWidth()
-            .border(1.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.large)),
-        content = { content() }
+    com.phequals7.muesli.ui.components.MuesliSurfaceCard(
+        modifier = modifier.fillMaxWidth(),
+        content = { content() },
     )
 }
-
-// ─────────────────────────── stats (see VoiceNoteStats.kt) ───────────────────────────
-
-private fun engineDisplayName(modelName: String): String = "$modelName · on-device"
