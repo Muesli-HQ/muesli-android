@@ -7,43 +7,75 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Groups
-import androidx.compose.material.icons.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.RecordingSession
 import com.phequals7.muesli.meetings.MeetingRecordingController
 import com.phequals7.muesli.meetings.MeetingTemplate
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
+import com.phequals7.muesli.theme.LocalMuesliBottomBarClearance
 import com.phequals7.muesli.theme.MuesliCorners
 import com.phequals7.muesli.theme.MuesliSpacing
 import com.phequals7.muesli.theme.MuesliTheme
+import com.phequals7.muesli.theme.MuesliTypography
 import com.phequals7.muesli.ui.components.MuesliElapsedBadge
+import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.MuesliInlineWaveform
+import com.phequals7.muesli.ui.components.MuesliPrimaryButton
+import com.phequals7.muesli.ui.components.MuesliSurfaceCard
 import com.phequals7.muesli.ui.components.MuesliWaveformMode
-import com.phequals7.muesli.ui.dashboard.voicenotes.MuesliSurfaceCard
+import com.phequals7.muesli.ui.components.muesliPressable
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -52,7 +84,7 @@ import java.util.UUID
 /**
  * Meetings home — port of the muesli-ios MeetingsView:
  * start-a-new-meeting card (title + template), the live recording surface,
- * and searchable recent meetings with status badges.
+ * and searchable recent meetings with compact status capsules.
  */
 @Composable
 fun MeetingsTab(
@@ -60,8 +92,9 @@ fun MeetingsTab(
     onNavigateToSettings: () -> Unit,
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
+    val view = LocalView.current
     val colors = MuesliTheme.colors
+    val bottomBarClearance = LocalMuesliBottomBarClearance.current
 
     var meetings by remember { mutableStateOf(emptyList<RecordingSession>()) }
     var selectedMeetingId by remember { mutableStateOf<String?>(null) }
@@ -81,6 +114,7 @@ fun MeetingsTab(
     ) { }
 
     fun startMeeting() {
+        MuesliHaptics.dictationStart(view)
         if (Build.VERSION.SDK_INT >= 33) {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
@@ -97,21 +131,34 @@ fun MeetingsTab(
             store = store,
             meeting = selectedMeeting,
             onBack = { selectedMeetingId = null },
-            onDeleted = { selectedMeetingId = null }
+            onDeleted = { selectedMeetingId = null },
         )
         return
     }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(MuesliSpacing.s16),
-        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)
+        contentPadding = PaddingValues(
+            start = MuesliSpacing.s16,
+            end = MuesliSpacing.s16,
+            top = MuesliSpacing.s16,
+            bottom = MuesliSpacing.s16 + bottomBarClearance,
+        ),
+        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16),
     ) {
         // ── Header ──────────────────────────────────────────────────────
         item {
-            Column {
-                Text("Meetings", color = colors.textPrimary, fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp)
-                Text("Record, write, review.", color = colors.textSecondary, fontSize = 13.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4)) {
+                Text(
+                    text = "Meetings",
+                    style = MuesliTypography.title1,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "Record, write, review.",
+                    style = MuesliTypography.callout,
+                    color = colors.textSecondary,
+                )
             }
         }
 
@@ -119,7 +166,10 @@ fun MeetingsTab(
         if (MeetingRecordingController.isActive) {
             item {
                 ActiveMeetingCard(
-                    onStop = { MeetingRecordingController.stop(context) },
+                    onStop = {
+                        MuesliHaptics.dictationStop(view)
+                        MeetingRecordingController.stop(context)
+                    },
                     onDiscard = { MeetingRecordingController.discard(context) },
                 )
             }
@@ -131,33 +181,45 @@ fun MeetingsTab(
                 MuesliSurfaceCard {
                     Column(
                         modifier = Modifier.padding(MuesliSpacing.s16),
-                        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12)
+                        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12)
+                            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(36.dp)
+                                    .size(34.dp)
                                     .clip(RoundedCornerShape(MuesliCorners.small))
-                                    .background(colors.brandBlueSubtle),
-                                contentAlignment = Alignment.Center
+                                    .background(colors.accentSubtle),
+                                contentAlignment = Alignment.Center,
                             ) {
-                                Icon(Icons.Default.Mic, contentDescription = null, tint = colors.accent)
+                                Icon(
+                                    imageVector = Icons.Default.Mic,
+                                    contentDescription = null,
+                                    tint = colors.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                             Text(
-                                "Start a new meeting",
+                                text = "Start a new meeting",
+                                style = MuesliTypography.headline,
                                 color = colors.accent,
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold
                             )
                         }
 
+                        val inputShape = RoundedCornerShape(MuesliCorners.medium)
                         TextField(
                             value = titleInput,
                             onValueChange = { titleInput = it },
-                            placeholder = { Text("Meeting title", color = colors.textTertiary) },
+                            placeholder = {
+                                Text(
+                                    text = "Meeting title",
+                                    style = MuesliTypography.body,
+                                    color = colors.textTertiary,
+                                )
+                            },
+                            textStyle = MuesliTypography.body.copy(color = colors.textPrimary),
                             singleLine = true,
                             colors = TextFieldDefaults.colors(
                                 focusedContainerColor = colors.surfacePrimary,
@@ -166,42 +228,46 @@ fun MeetingsTab(
                                 unfocusedTextColor = colors.textPrimary,
                                 cursorColor = colors.accent,
                                 focusedIndicatorColor = Color.Transparent,
-                                unfocusedIndicatorColor = Color.Transparent
+                                unfocusedIndicatorColor = Color.Transparent,
                             ),
-                            shape = RoundedCornerShape(MuesliCorners.medium),
-                            // Title is the first field, but the keyboard only
-                            // opens on an explicit tap (user feedback)
-                            modifier = Modifier.fillMaxWidth()
+                            shape = inputShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(0.5.dp, colors.surfaceBorder, inputShape),
                         )
 
                         TemplatePicker(
                             selected = selectedTemplate,
-                            onSelected = { selectedTemplate = it }
+                            onSelected = { selectedTemplate = it },
                         )
 
                         if (!modelReady) {
                             Text(
-                                "Requires the ${SpeechModels.selected(context).shortName} model — download it from Settings first.",
+                                text = "Requires the ${SpeechModels.selected(context).shortName} model — download it from Settings first.",
+                                style = MuesliTypography.caption,
                                 color = colors.destructive,
-                                fontSize = 11.sp
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(MuesliCorners.small))
+                                    .clickable { onNavigateToSettings() }
+                                    .padding(vertical = 2.dp),
                             )
                         }
 
-                        Button(
+                        MuesliPrimaryButton(
                             onClick = { startMeeting() },
                             enabled = modelReady,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = colors.accent,
-                                disabledContainerColor = colors.accent.copy(alpha = 0.3f)
-                            ),
-                            shape = RoundedCornerShape(MuesliCorners.medium),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
+                            modifier = Modifier.fillMaxWidth(),
                         ) {
-                            Icon(Icons.Default.Mic, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp),
+                            )
                             Spacer(modifier = Modifier.width(MuesliSpacing.s8))
-                            Text("Start Meeting", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = "Start Meeting",
+                                style = MuesliTypography.headline,
+                            )
                         }
                     }
                 }
@@ -210,20 +276,55 @@ fun MeetingsTab(
 
         // ── Recent meetings ─────────────────────────────────────────────
         item {
-            Column {
-                Text("Recent Meetings", color = colors.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
-                Text("${meetings.size} saved", color = colors.textSecondary, fontSize = 12.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4)) {
+                Text(
+                    text = "Recent Meetings",
+                    style = MuesliTypography.title3,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = if (meetings.isEmpty()) "No saved meetings" else "${meetings.size} saved",
+                    style = MuesliTypography.caption,
+                    color = colors.textTertiary,
+                )
             }
         }
 
         item {
+            val searchShape = RoundedCornerShape(MuesliCorners.medium)
             TextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it },
-                placeholder = { Text("Search meetings", color = colors.textTertiary) },
-                leadingIcon = {
-                    Icon(Icons.Default.Search, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(18.dp))
+                placeholder = {
+                    Text(
+                        text = "Search meetings",
+                        style = MuesliTypography.body,
+                        color = colors.textTertiary,
+                    )
                 },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Default.Search,
+                        contentDescription = null,
+                        tint = colors.textTertiary,
+                        modifier = Modifier.size(18.dp),
+                    )
+                },
+                trailingIcon = if (searchQuery.isNotEmpty()) {
+                    {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Clear search",
+                                tint = colors.textTertiary,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                    }
+                } else {
+                    null
+                },
+                textStyle = MuesliTypography.body.copy(color = colors.textPrimary),
                 singleLine = true,
                 colors = TextFieldDefaults.colors(
                     focusedContainerColor = colors.surfacePrimary,
@@ -232,10 +333,12 @@ fun MeetingsTab(
                     unfocusedTextColor = colors.textPrimary,
                     cursorColor = colors.accent,
                     focusedIndicatorColor = Color.Transparent,
-                    unfocusedIndicatorColor = Color.Transparent
+                    unfocusedIndicatorColor = Color.Transparent,
                 ),
-                shape = RoundedCornerShape(MuesliCorners.medium),
-                modifier = Modifier.fillMaxWidth()
+                shape = searchShape,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.5.dp, colors.surfaceBorder, searchShape),
             )
         }
 
@@ -250,20 +353,28 @@ fun MeetingsTab(
                 MuesliSurfaceCard {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(MuesliSpacing.s24)
+                            .padding(MuesliSpacing.s24),
                     ) {
-                        Icon(Icons.Default.Groups, contentDescription = null, tint = colors.textTertiary, modifier = Modifier.size(36.dp))
-                        Spacer(modifier = Modifier.height(MuesliSpacing.s8))
+                        Icon(
+                            imageVector = Icons.Default.Groups,
+                            contentDescription = null,
+                            tint = colors.textTertiary,
+                            modifier = Modifier.size(32.dp),
+                        )
                         Text(
-                            if (meetings.isEmpty()) "No meetings recorded" else "No matches",
+                            text = if (meetings.isEmpty()) "No meetings recorded" else "No matches",
+                            style = MuesliTypography.headline,
                             color = colors.textPrimary,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 14.sp
                         )
                         if (meetings.isEmpty()) {
-                            Text("Start a meeting above to capture notes.", color = colors.textSecondary, fontSize = 12.sp)
+                            Text(
+                                text = "Start a meeting above to capture notes.",
+                                style = MuesliTypography.callout,
+                                color = colors.textSecondary,
+                            )
                         }
                     }
                 }
@@ -272,7 +383,7 @@ fun MeetingsTab(
             items(filtered, key = { it.id }) { meeting ->
                 MeetingRow(
                     meeting = meeting,
-                    onClick = { selectedMeetingId = meeting.id }
+                    onClick = { selectedMeetingId = meeting.id },
                 )
             }
         }
@@ -289,44 +400,72 @@ private fun TemplatePicker(
 ) {
     val colors = MuesliTheme.colors
     var expanded by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(MuesliCorners.medium)
+    val interactionSource = remember { MutableInteractionSource() }
 
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(MuesliCorners.small))
-                .background(colors.surfacePrimary)
-                .clickable { expanded = true }
-                .padding(MuesliSpacing.s12)
+                .muesliPressable(scale = 0.99f, interactionSource = interactionSource)
+                .clip(shape)
+                .background(colors.surfacePrimary, shape)
+                .border(0.5.dp, colors.surfaceBorder, shape)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.DropdownList,
+                    onClick = { expanded = true },
+                )
+                .padding(MuesliSpacing.s12),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(selected.label, color = colors.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                Text(selected.detail, color = colors.textSecondary, fontSize = 12.sp)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = selected.label,
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = selected.detail,
+                    style = MuesliTypography.caption,
+                    color = colors.textSecondary,
+                )
             }
             Icon(
-                Icons.Default.ArrowDropDown,
+                imageVector = Icons.Default.ArrowDropDown,
                 contentDescription = "Choose template",
-                tint = colors.textSecondary
+                tint = colors.textSecondary,
             )
         }
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
-            modifier = Modifier.background(colors.backgroundRaised)
+            modifier = Modifier.background(colors.backgroundRaised),
         ) {
             MeetingTemplate.entries.forEach { template ->
                 DropdownMenuItem(
                     text = {
-                        Column {
-                            Text(template.label, color = colors.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                            Text(template.detail, color = colors.textSecondary, fontSize = 11.sp)
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = template.label,
+                                style = MuesliTypography.callout.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                            )
+                            Text(
+                                text = template.detail,
+                                style = MuesliTypography.caption,
+                                color = colors.textSecondary,
+                            )
                         }
                     },
                     onClick = {
                         onSelected(template)
                         expanded = false
-                    }
+                    },
                 )
             }
         }
@@ -339,39 +478,45 @@ private fun ActiveMeetingCard(
     onDiscard: () -> Unit,
 ) {
     val colors = MuesliTheme.colors
+    val isFinalizing = MeetingRecordingController.isFinalizing
+    val discardInteraction = remember { MutableInteractionSource() }
+    val stopInteraction = remember { MutableInteractionSource() }
 
-    MuesliSurfaceCard {
+    MuesliSurfaceCard(
+        borderColor = (if (isFinalizing) colors.transcribing else colors.recording).copy(alpha = 0.4f),
+    ) {
         Column(
             modifier = Modifier.padding(MuesliSpacing.s20),
-            horizontalAlignment = Alignment.CenterHorizontally
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        MeetingRecordingController.meetingTitle,
+                        text = MeetingRecordingController.meetingTitle,
+                        style = MuesliTypography.headline,
                         color = colors.textPrimary,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        if (MeetingRecordingController.isFinalizing) "Finishing" else "Recording",
-                        color = if (MeetingRecordingController.isFinalizing) colors.transcribing else colors.accent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        text = if (isFinalizing) "Finishing" else "Recording",
+                        style = MuesliTypography.captionMedium,
+                        color = if (isFinalizing) colors.transcribing else colors.recording,
                     )
                 }
                 MuesliElapsedBadge(
                     elapsedSeconds = MeetingRecordingController.elapsedSeconds,
-                    color = colors.recording
+                    color = colors.recording,
                 )
             }
 
-            // Waveform in raised container (Voice Notes parity)
+            // Live waveform surface
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
@@ -379,62 +524,102 @@ private fun ActiveMeetingCard(
                     .padding(vertical = MuesliSpacing.s16)
                     .clip(RoundedCornerShape(MuesliCorners.large))
                     .background(colors.surfacePrimary)
-                    .padding(vertical = MuesliSpacing.s16, horizontal = MuesliSpacing.s12)
+                    .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.large))
+                    .padding(vertical = MuesliSpacing.s16, horizontal = MuesliSpacing.s12),
             ) {
                 MuesliInlineWaveform(
-                    mode = if (MeetingRecordingController.isFinalizing) MuesliWaveformMode.Waiting else MuesliWaveformMode.Level,
+                    mode = if (isFinalizing) MuesliWaveformMode.Waiting else MuesliWaveformMode.Level,
                     color = colors.brandBlue,
-                    level = if (MeetingRecordingController.isFinalizing) null else MeetingRecordingController.inputLevel,
+                    level = if (isFinalizing) null else MeetingRecordingController.inputLevel,
                     barCount = 32,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .height(48.dp),
                 )
                 Spacer(modifier = Modifier.height(MuesliSpacing.s8))
                 Text(
-                    text = if (MeetingRecordingController.isFinalizing) "Transcribing remaining audio" else "Listening",
+                    text = if (isFinalizing) "Transcribing remaining audio" else "Listening",
+                    style = MuesliTypography.caption,
                     color = colors.textSecondary,
-                    fontSize = 12.sp
                 )
             }
 
-            // Stop + Discard
+            // Discard + Stop controls
+            val buttonShape = RoundedCornerShape(MuesliCorners.medium)
             Row(
                 horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
-                modifier = Modifier.fillMaxWidth()
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(MuesliCorners.medium))
-                        .background(colors.destructiveSubtle)
-                        .border(1.dp, colors.destructive.copy(alpha = 0.35f), RoundedCornerShape(MuesliCorners.medium))
-                        .clickable(enabled = !MeetingRecordingController.isFinalizing) { onDiscard() }
-                        .padding(vertical = MuesliSpacing.s12)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .muesliPressable(
+                            scale = 0.97f,
+                            interactionSource = if (!isFinalizing) discardInteraction else null,
+                        )
+                        .alpha(if (isFinalizing) 0.5f else 1f)
+                        .clip(buttonShape)
+                        .background(colors.destructiveSubtle, buttonShape)
+                        .border(0.5.dp, colors.destructive.copy(alpha = 0.35f), buttonShape)
+                        .clickable(
+                            interactionSource = discardInteraction,
+                            indication = null,
+                            enabled = !isFinalizing,
+                            role = Role.Button,
+                            onClick = onDiscard,
+                        )
+                        .padding(vertical = MuesliSpacing.s12),
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = null, tint = colors.destructive, modifier = Modifier.size(15.dp))
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = null,
+                        tint = colors.destructive,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Discard", color = colors.destructive, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Discard",
+                        style = MuesliTypography.captionMedium,
+                        color = colors.destructive,
+                    )
                 }
+
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .weight(2f)
-                        .clip(RoundedCornerShape(MuesliCorners.medium))
-                        .background(colors.destructive)
-                        .clickable(enabled = !MeetingRecordingController.isFinalizing) { onStop() }
-                        .padding(vertical = MuesliSpacing.s12)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .muesliPressable(
+                            scale = 0.97f,
+                            interactionSource = if (!isFinalizing) stopInteraction else null,
+                        )
+                        .alpha(if (isFinalizing) 0.65f else 1f)
+                        .clip(buttonShape)
+                        .background(colors.recordingStop, buttonShape)
+                        .clickable(
+                            interactionSource = stopInteraction,
+                            indication = null,
+                            enabled = !isFinalizing,
+                            role = Role.Button,
+                            onClick = onStop,
+                        )
+                        .padding(vertical = MuesliSpacing.s12),
                 ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                    Icon(
+                        imageVector = Icons.Default.Stop,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
-                        if (MeetingRecordingController.isFinalizing) "Finishing..." else "Stop Meeting",
+                        text = if (isFinalizing) "Finishing..." else "Stop Meeting",
+                        style = MuesliTypography.headline,
                         color = Color.White,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
                     )
                 }
             }
@@ -448,84 +633,87 @@ private fun MeetingRow(
     onClick: () -> Unit,
 ) {
     val colors = MuesliTheme.colors
+    val interactionSource = remember { MutableInteractionSource() }
 
     val (badgeText, badgeColor) = when (meeting.phase) {
-        "completed" -> "Complete" to colors.syncGreen
-        "recording" -> "Recording" to colors.accent
-        "transcribing" -> "Transcribing" to colors.transcribing
+        "completed" -> "Complete" to colors.success
+        "recording" -> "Live" to colors.recording
+        "transcribing" -> "Processing" to colors.transcribing
         "failed" -> "Failed" to colors.destructive
         "cancelled" -> "Cancelled" to colors.textTertiary
         else -> meeting.phase to colors.textSecondary
     }
 
-    val duration = if (meeting.startedAt != null && meeting.endedAt != null) {
-        val mins = (meeting.endedAt - meeting.startedAt) / 60_000L
-        if (mins >= 1) " · ${mins} min" else " · <1 min"
-    } else ""
+    val subtitle = remember(meeting.createdAt) {
+        SimpleDateFormat("h:mm a · d MMM yyyy", Locale.getDefault()).format(Date(meeting.createdAt))
+    }
 
-    MuesliSurfaceCard {
+    MuesliSurfaceCard(
+        modifier = Modifier.muesliPressable(scale = 0.98f, interactionSource = interactionSource),
+    ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
             modifier = Modifier
-                .clickable { onClick() }
-                .padding(MuesliSpacing.s16)
+                .fillMaxWidth()
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
+                .padding(horizontal = MuesliSpacing.s16, vertical = MuesliSpacing.s12),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(MuesliCorners.small))
-                    .background(colors.brandBlueSubtle),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Icons.Default.Groups, contentDescription = null, tint = colors.accent)
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    meeting.title,
-                    color = colors.textPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    SimpleDateFormat("d MMM yyyy 'at' h:mm a", Locale.getDefault()).format(Date(meeting.createdAt)) + duration,
-                    color = colors.textSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                // iOS row-preview priority: summary first, then manual notes
-                val preview = when {
-                    meeting.summaryText.isNotBlank() -> meeting.summaryText.lineSequence().firstOrNull { it.isNotBlank() }?.removePrefix("#").orEmpty()
-                    meeting.manualNotes.isNotBlank() -> meeting.manualNotes.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
-                    else -> ""
-                }
-                if (preview.isNotBlank()) {
-                    Text(
-                        preview.trim().take(80),
-                        color = colors.textTertiary,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (meeting.errorMessage != null) {
-                    Text(meeting.errorMessage, color = colors.destructive, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            }
-            Text(
-                badgeText,
-                color = badgeColor,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(MuesliCorners.small))
-                    .background(badgeColor.copy(alpha = 0.13f))
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+            Icon(
+                imageVector = Icons.Default.Groups,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(24.dp),
             )
-            Icon(Icons.Default.KeyboardArrowRight, contentDescription = null, tint = colors.textTertiary)
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4),
+            ) {
+                Text(
+                    text = meeting.title,
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = subtitle,
+                    style = MuesliTypography.caption,
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .height(26.dp)
+                    .clip(CircleShape)
+                    .background(badgeColor.copy(alpha = 0.12f))
+                    .border(0.5.dp, badgeColor.copy(alpha = 0.24f), CircleShape)
+                    .padding(horizontal = MuesliSpacing.s8),
+            ) {
+                Text(
+                    text = badgeText,
+                    style = MuesliTypography.captionMedium,
+                    color = badgeColor,
+                    maxLines = 1,
+                )
+            }
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.textTertiary,
+                modifier = Modifier.size(20.dp),
+            )
         }
     }
 }
