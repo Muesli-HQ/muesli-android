@@ -33,7 +33,6 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.io.File
-import java.io.RandomAccessFile
 import java.util.UUID
 import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
@@ -68,10 +67,16 @@ class MeetingRecorderService : Service() {
         private const val PARTIAL_INTERVAL_MS = 5_000L
         private const val CHANNEL_ID = "meeting_recording"
         private const val NOTIFICATION_ID = 42
+
+        // Survives stopSelf() so post-stop AI summaries can finish persisting
+        // to both Transcript and RecordingSession.
+        private val summaryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     }
 
     /** A finished audio chunk ready for decode, with its position in the recording. */
     private data class TimedChunk(val pcm: FloatArray, val startSec: Float, val endSec: Float)
+
+    private data class DiarizationOutcome(val speakerTranscript: String, val state: String)
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val decodeExecutor = Executors.newSingleThreadExecutor()
@@ -86,8 +91,12 @@ class MeetingRecorderService : Service() {
     private var audioRecord: AudioRecord? = null
     private var activeMicPref = AudioInputRouteManager.MicPreference.AUTO
     private var captureThread: Thread? = null
-    private var wavFile: File? = null
-    private var wavBytesWritten = 0L
+    @Volatile
+    private var audioWriter: CheckpointingAudioWriter? = null
+    @Volatile
+    private var writerFinalized = false
+    private var continuousWavFile: File? = null
+    private var checkpointDir: File? = null
 
     private val lock = Object()
     // Fixed-chunk fallback accumulation as append-only parts (concatenated
@@ -135,9 +144,20 @@ class MeetingRecorderService : Service() {
             return
         }
 
+        val retainAudio = store.retainMeetingAudio
+        val contFile = if (retainAudio) {
+            File(filesDir, "meetings/$id.wav")
+        } else {
+            File(filesDir, "meetings/.tmp-$id.wav")
+        }
+        val cpDir = File(filesDir, "checkpoints/$id")
+
         sessionId = id
         sessionTitle = title
         startedAtMs = System.currentTimeMillis()
+        continuousWavFile = contFile
+        checkpointDir = cpDir
+        writerFinalized = false
         transcriptParts.clear()
         synchronized(lock) {
             currentChunkParts.clear()
@@ -169,6 +189,11 @@ class MeetingRecorderService : Service() {
             null
         }
 
+        // Set activeSessionId before inserting the "recording" DB row so
+        // RecoveryManager cannot mistake a freshly-started session as orphaned.
+        startForegroundWithNotification(title)
+        MeetingRecordingController.onCaptureStarted(id, title)
+
         serviceScope.launch {
             store.insertRecordingSession(
                 RecordingSession(
@@ -177,14 +202,16 @@ class MeetingRecorderService : Service() {
                     title = title,
                     startedAt = startedAtMs,
                     phase = "recording",
+                    audioFileName = contFile.name,
                     engineIdentifier = selectedModel.id,
                     templateId = templateId,
+                    keepsAudioRecording = retainAudio,
+                    isLongForm = true,
+                    checkpointDir = cpDir.absolutePath,
+                    updatedAt = startedAtMs,
                 )
             )
         }
-
-        startForegroundWithNotification(title)
-        MeetingRecordingController.onCaptureStarted(id, title)
 
         try {
             // Warm the recognizer before opening the mic.
@@ -199,6 +226,10 @@ class MeetingRecorderService : Service() {
             capturing.set(true)
         } catch (t: Throwable) {
             Log.e(TAG, "Failed to start capture", t)
+            audioWriter?.discardFailedStart()
+            audioWriter = null
+            writerFinalized = true
+            cpDir.deleteRecursively()
             failSession(id, title, templateId, "Could not start microphone: ${t.message}")
             teardown()
         }
@@ -237,30 +268,64 @@ class MeetingRecorderService : Service() {
                 drainChunkQueue()
             }
 
-            closeWav()
+            val writer = audioWriter
+            audioWriter = null
+            val writeResult = if (discard) {
+                writer?.cancel()
+                null
+            } else {
+                writer?.finish()
+            }
+            writerFinalized = true
 
             val id = sessionId
+            val cpDir = checkpointDir
             val retainAudio = store.retainMeetingAudio
-            var finalText = synchronized(transcriptParts) {
+            val plainText = synchronized(transcriptParts) {
                 transcriptParts.joinToString("\n\n") { it.text }.trim()
             }
             val endedAt = System.currentTimeMillis()
-            val audioName = wavFile?.name
 
-            if (!discard && store.speakerLabelsEnabled && wavFile != null && finalText.isNotBlank()) {
-                finalText = try {
-                    diarizeAndLabel(finalText)
+            var finalWavFile = if (discard) null else (writeResult?.continuousAudioFile ?: continuousWavFile)
+            if (!discard && id != null) {
+                // If continuous writes failed or left an empty file, stitch checkpoints.
+                if (finalWavFile == null || !CheckpointingAudioWriter.hasRecoverableAudio(finalWavFile)) {
+                    val checkpoints = cpDir?.let { CheckpointingAudioWriter.listCheckpointFiles(it) }.orEmpty()
+                    if (checkpoints.isNotEmpty()) {
+                        val fallbackTarget = File(filesDir, "meetings/$id.wav")
+                        try {
+                            val bytes = CheckpointingAudioWriter.concatWavsTo(checkpoints, fallbackTarget, SAMPLE_RATE)
+                            if (bytes > 0L) finalWavFile = fallbackTarget
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Failed to stitch checkpoints on stop: ${t.message}")
+                        }
+                    }
+                } else {
+                    try {
+                        CheckpointingAudioWriter.repairWavHeaderIfNeeded(finalWavFile, SAMPLE_RATE)
+                    } catch (_: Throwable) {
+                    }
+                }
+            }
+
+            val hasUsableWav = finalWavFile != null && CheckpointingAudioWriter.hasRecoverableAudio(finalWavFile)
+            val diarization = if (!discard && store.speakerLabelsEnabled && hasUsableWav && plainText.isNotBlank()) {
+                try {
+                    diarizeAndLabel(finalWavFile)
                 } catch (t: Throwable) {
                     Log.w(TAG, "Diarization failed, keeping unlabeled transcript: ${t.message}")
-                    finalText
+                    DiarizationOutcome("", "failed")
                 }
+            } else {
+                DiarizationOutcome("", "notStarted")
             }
 
             // Audio retention is user-controlled; the temp WAV written for
             // diarization is removed when retention is off.
-            if (!retainAudio) {
-                wavFile?.delete()
+            if (!discard && !retainAudio) {
+                finalWavFile?.delete()
             }
+            val retainedWavName = if (retainAudio && hasUsableWav) finalWavFile.name else null
             releaseVad()
 
             serviceScope.launch {
@@ -268,28 +333,51 @@ class MeetingRecorderService : Service() {
                     val existing = store.getRecordingSessionById(id)
                     if (existing != null) {
                         if (discard) {
+                            finalWavFile?.delete()
+                            cpDir?.let { if (it.exists()) it.deleteRecursively() }
                             store.updateRecordingSession(
-                                existing.copy(phase = "cancelled", endedAt = endedAt)
+                                existing.copy(
+                                    phase = "cancelled",
+                                    endedAt = endedAt,
+                                    audioFileName = null,
+                                    keepsAudioRecording = false,
+                                    checkpointDir = null,
+                                    updatedAt = endedAt,
+                                )
                             )
-                            wavFile?.delete()
                         } else {
                             val transcript = Transcript(
                                 sessionID = id,
-                                text = finalText,
+                                text = plainText,
                                 engineIdentifier = existing.engineIdentifier
-                                    ?: SpeechModels.selected(applicationContext).id
+                                    ?: SpeechModels.selected(applicationContext).id,
+                                speakerTranscript = diarization.speakerTranscript,
+                                diarizationState = diarization.state,
+                                updatedAt = endedAt,
                             )
                             store.insertTranscript(transcript)
                             store.updateRecordingSession(
                                 existing.copy(
                                     phase = "completed",
                                     endedAt = endedAt,
-                                    audioFileName = if (retainAudio) audioName else null,
+                                    audioFileName = retainedWavName,
+                                    keepsAudioRecording = retainedWavName != null,
                                     transcriptID = transcript.id,
+                                    checkpointDir = null,
+                                    updatedAt = endedAt,
                                 )
                             )
-                            maybeRunSummary(id, finalText)
+                            // Remove checkpoints only after final WAV and Transcript are persisted.
+                            cpDir?.let { if (it.exists()) it.deleteRecursively() }
+                            maybeRunSummary(
+                                sessionId = id,
+                                transcriptId = transcript.id,
+                                plainText = plainText,
+                                speakerTranscript = diarization.speakerTranscript,
+                            )
                         }
+                    } else if (discard) {
+                        cpDir?.let { if (it.exists()) it.deleteRecursively() }
                     }
                 }
                 MeetingRecordingController.onFinished()
@@ -299,16 +387,19 @@ class MeetingRecorderService : Service() {
     }
 
     /** Runs diarization on the recorded WAV and renders a speaker-grouped
-     * transcript. Falls back to the plain text on any inconsistency. */
-    private fun diarizeAndLabel(plainText: String): String {
-        val wav = wavFile ?: return plainText
-        val pcm = readWavSamples(wav)
-        if (pcm.size < SAMPLE_RATE) return plainText
+     * transcript separately from the plain raw transcript text. */
+    private fun diarizeAndLabel(wav: File): DiarizationOutcome {
+        val pcm = CheckpointingAudioWriter.readWavToFloatArray(wav)
+        if (pcm.size < SAMPLE_RATE) return DiarizationOutcome("", "notStarted")
         val segments = SpeakerDiarizer(applicationContext).diarize(pcm)
-        if (segments.isEmpty()) return plainText
+        if (segments.isEmpty()) return DiarizationOutcome("", "failed")
         val chunks = synchronized(transcriptParts) { transcriptParts.toList() }
         val labeled = SpeakerLabeler.render(chunks, segments)
-        return labeled.ifBlank { plainText }
+        return if (labeled.isBlank()) {
+            DiarizationOutcome("", "failed")
+        } else {
+            DiarizationOutcome(labeled, "completed")
+        }
     }
 
     private fun releaseVad() {
@@ -325,46 +416,112 @@ class MeetingRecorderService : Service() {
      * has credentials. On failure the raw transcript is preserved inside
      * failureNotes, mirroring iOS.
      */
-    private fun maybeRunSummary(sessionId: String, transcript: String) {
+    private fun maybeRunSummary(
+        sessionId: String,
+        transcriptId: String,
+        plainText: String,
+        speakerTranscript: String,
+    ) {
         if (!store.summariesEnabled) return
 
-        val client = com.phequals7.muesli.summaries.MeetingSummaryClient(applicationContext)
-        serviceScope.launch {
-            val session = store.getRecordingSessionById(sessionId) ?: return@launch
+        val appContext = applicationContext
+        val summaryStore = SharedStore(appContext)
+        val client = com.phequals7.muesli.summaries.MeetingSummaryClient(appContext)
+        val transcriptForSummary = speakerTranscript.ifBlank { plainText }
 
-            if (transcript.isBlank() || !client.isConfigured()) {
-                store.updateRecordingSession(session.copy(summaryState = "unavailable"))
+        summaryScope.launch {
+            val session = summaryStore.getRecordingSessionById(sessionId) ?: return@launch
+            val existingTranscript = summaryStore.getTranscriptForSession(sessionId)
+
+            if (transcriptForSummary.isBlank() || !client.isConfigured()) {
+                val now = System.currentTimeMillis()
+                existingTranscript?.let {
+                    summaryStore.updateTranscript(
+                        it.copy(
+                            summaryState = "unavailable",
+                            summaryErrorMessage = null,
+                            updatedAt = now,
+                        )
+                    )
+                }
+                summaryStore.updateRecordingSession(
+                    session.copy(summaryState = "unavailable", updatedAt = now)
+                )
                 return@launch
             }
 
-            store.updateRecordingSession(session.copy(summaryState = "generating"))
+            val genNow = System.currentTimeMillis()
+            existingTranscript?.let {
+                summaryStore.updateTranscript(
+                    it.copy(
+                        summaryState = "generating",
+                        summaryErrorMessage = null,
+                        updatedAt = genNow,
+                    )
+                )
+            }
+            summaryStore.updateRecordingSession(
+                session.copy(summaryState = "generating", updatedAt = genNow)
+            )
             try {
                 val result = client.summarize(
-                    transcript = transcript,
+                    transcript = transcriptForSummary,
                     meetingTitle = session.title,
                     template = MeetingTemplate.fromId(session.templateId),
                     manualNotesToRetain = session.manualNotes.ifBlank { null },
                 )
-                val latest = store.getRecordingSessionById(sessionId) ?: return@launch
-                store.updateRecordingSession(
-                    latest.copy(
+                val doneNow = System.currentTimeMillis()
+                val latestSession = summaryStore.getRecordingSessionById(sessionId) ?: return@launch
+                val latestTranscript = summaryStore.getTranscriptForSession(sessionId)
+                    ?.takeIf { it.id == transcriptId }
+                    ?: summaryStore.getTranscriptForSession(sessionId)
+                latestTranscript?.let {
+                    summaryStore.updateTranscript(
+                        it.copy(
+                            summaryText = result.notes,
+                            summaryState = "completed",
+                            summaryErrorMessage = null,
+                            updatedAt = doneNow,
+                        )
+                    )
+                }
+                summaryStore.updateRecordingSession(
+                    latestSession.copy(
                         summaryText = result.notes,
                         summaryState = "completed",
                         title = result.title,
+                        updatedAt = doneNow,
                     )
                 )
             } catch (t: Throwable) {
                 Log.e(TAG, "summary generation failed", t)
-                val latest = store.getRecordingSessionById(sessionId) ?: return@launch
-                store.updateRecordingSession(
-                    latest.copy(
-                        summaryText = client.failureNotes(
-                            transcript = transcript,
-                            meetingTitle = latest.title,
-                            error = t,
-                            manualNotes = latest.manualNotes.ifBlank { null },
-                        ),
+                val failNow = System.currentTimeMillis()
+                val latestSession = summaryStore.getRecordingSessionById(sessionId) ?: return@launch
+                val failureNotes = client.failureNotes(
+                    transcript = transcriptForSummary,
+                    meetingTitle = latestSession.title,
+                    error = t,
+                    manualNotes = latestSession.manualNotes.ifBlank { null },
+                )
+                val errorMsg = t.message ?: "Summary generation failed"
+                val latestTranscript = summaryStore.getTranscriptForSession(sessionId)
+                    ?.takeIf { it.id == transcriptId }
+                    ?: summaryStore.getTranscriptForSession(sessionId)
+                latestTranscript?.let {
+                    summaryStore.updateTranscript(
+                        it.copy(
+                            summaryText = failureNotes,
+                            summaryState = "failed",
+                            summaryErrorMessage = errorMsg,
+                            updatedAt = failNow,
+                        )
+                    )
+                }
+                summaryStore.updateRecordingSession(
+                    latestSession.copy(
+                        summaryText = failureNotes,
                         summaryState = "failed",
+                        updatedAt = failNow,
                     )
                 )
             }
@@ -402,7 +559,13 @@ class MeetingRecorderService : Service() {
         audioRecord?.release()
         audioRecord = null
         AudioInputRouteManager(applicationContext).stopBluetoothSco(activeMicPref)
-        closeWav()
+        // On abrupt service teardown, patch headers and close handles while
+        // preserving checkpoints and continuous WAV on disk for RecoveryManager.
+        if (!writerFinalized) {
+            audioWriter?.finish()
+            audioWriter = null
+            writerFinalized = true
+        }
         releaseVad()
         decodeExecutor.shutdown()
         serviceScope.cancel()
@@ -437,17 +600,27 @@ class MeetingRecorderService : Service() {
         routeManager.resolveDevice(pref)?.let { record.setPreferredDevice(it) }
         audioRecord = record
 
-        // The WAV is always written: it feeds diarization at stop. When the
-        // user disabled audio retention it is written under a temp name and
-        // deleted during finalizing.
-        wavFile = if (store.retainMeetingAudio) {
+        // Both a continuous WAV and rotating 30s checkpoints are streamed to
+        // disk via CheckpointingAudioWriter so an OS kill leaves playable
+        // audio for RecoveryManager.
+        val contFile = continuousWavFile ?: (if (store.retainMeetingAudio) {
             File(filesDir, "meetings/${sessionId}.wav")
         } else {
             File(filesDir, "meetings/.tmp-${sessionId}.wav")
-        }.apply {
-            parentFile?.mkdirs()
-            writeWavHeader(this, 0)
+        }).also { continuousWavFile = it }
+        val cpDir = checkpointDir ?: File(filesDir, "checkpoints/${sessionId}").also {
+            checkpointDir = it
         }
+        audioWriter = CheckpointingAudioWriter(
+            continuousAudioFile = contFile,
+            checkpointDirectory = cpDir,
+            sampleRate = SAMPLE_RATE,
+            headerPatchIntervalFrames = SAMPLE_RATE * CheckpointingAudioWriter.DEFAULT_HEADER_PATCH_SECONDS,
+            checkpointDurationFrames = SAMPLE_RATE * CheckpointingAudioWriter.DEFAULT_CHECKPOINT_SECONDS,
+            onFailure = { failure ->
+                Log.w(TAG, "CheckpointingAudioWriter failure: $failure")
+            },
+        )
 
         record.startRecording()
 
@@ -459,7 +632,7 @@ class MeetingRecorderService : Service() {
                 val read = record.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING)
                 if (read <= 0) continue
 
-                appendToWav(chunk, read)
+                audioWriter?.append(chunk, read)
                 publishLevel(chunk, read)
 
                 val frame = chunk.copyOf(read)
@@ -616,79 +789,6 @@ class MeetingRecorderService : Service() {
             }
         }
         return processed.trim()
-    }
-
-    // ── WAV retention ────────────────────────────────────────────────────
-
-    private fun appendToWav(chunk: FloatArray, read: Int) {
-        val file = wavFile ?: return
-        try {
-            RandomAccessFile(file, "rw").use { raf ->
-                raf.seek(file.length())
-                val bytes = ByteArray(read * 2)
-                for (i in 0 until read) {
-                    val s = (chunk[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-                    bytes[i * 2] = (s.toInt() and 0xFF).toByte()
-                    bytes[i * 2 + 1] = (s.toInt() shr 8 and 0xFF).toByte()
-                }
-                raf.write(bytes)
-                wavBytesWritten += bytes.size
-            }
-        } catch (t: Throwable) {
-            Log.w(TAG, "WAV append failed: ${t.message}")
-        }
-    }
-
-    private fun closeWav() {
-        val file = wavFile ?: return
-        try {
-            writeWavHeader(file, wavBytesWritten)
-        } catch (t: Throwable) {
-            Log.w(TAG, "WAV header patch failed: ${t.message}")
-        }
-    }
-
-    private fun writeWavHeader(file: File, dataBytes: Long) {
-        RandomAccessFile(file, "rw").use { raf ->
-            val byteRate = SAMPLE_RATE * 2
-            val header = ByteArray(44)
-            fun putStr(off: Int, s: String) {
-                for (i in s.indices) header[off + i] = s[i].code.toByte()
-            }
-            fun putInt(off: Int, v: Long) {
-                header[off] = (v and 0xFF).toByte()
-                header[off + 1] = (v shr 8 and 0xFF).toByte()
-                header[off + 2] = (v shr 16 and 0xFF).toByte()
-                header[off + 3] = (v shr 24 and 0xFF).toByte()
-            }
-            fun putShort(off: Int, v: Int) {
-                header[off] = (v and 0xFF).toByte()
-                header[off + 1] = (v shr 8 and 0xFF).toByte()
-            }
-            putStr(0, "RIFF"); putInt(4, 36 + dataBytes); putStr(8, "WAVE")
-            putStr(12, "fmt "); putInt(16, 16); putShort(20, 1); putShort(22, 1)
-            putInt(24, SAMPLE_RATE.toLong()); putInt(28, byteRate.toLong())
-            putShort(32, 2); putShort(34, 16)
-            putStr(36, "data"); putInt(40, dataBytes)
-            raf.seek(0)
-            raf.write(header)
-        }
-    }
-
-    /** Reads a 16 kHz mono 16-bit WAV (as written by [appendToWav]) back into
-     * float samples for diarization. */
-    private fun readWavSamples(file: File): FloatArray {
-        val bytes = file.readBytes()
-        if (bytes.size <= 44) return FloatArray(0)
-        val count = (bytes.size - 44) / 2
-        val out = FloatArray(count)
-        for (i in 0 until count) {
-            val lo = bytes[44 + i * 2].toInt() and 0xFF
-            val hi = bytes[44 + i * 2 + 1].toInt()
-            val sample = (hi shl 8) or lo
-            out[i] = sample / 32768f
-        }
-        return out
     }
 
     // ── notification ─────────────────────────────────────────────────────
