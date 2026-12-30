@@ -1,6 +1,7 @@
 package com.phequals7.muesli.ui.dashboard
 
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -61,11 +62,18 @@ import com.phequals7.muesli.ui.components.MuesliGlassIconButton
 import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.muesliPressable
 import com.phequals7.muesli.audio.AudioImportDestination
+import com.phequals7.muesli.data.entity.RecordingSession
 import com.phequals7.muesli.ui.`import`.AudioImportSheet
 import com.phequals7.muesli.ui.dashboard.meetings.MeetingsTab
 import com.phequals7.muesli.ui.dashboard.settings.SettingsTab
+import com.phequals7.muesli.ui.dashboard.voicenotes.InsightsScreen
 import com.phequals7.muesli.ui.dashboard.voicenotes.VoiceNotesTab
+import com.phequals7.muesli.ui.notepad.LongVoiceNoteScreen
+import com.phequals7.muesli.ui.notepad.NotepadScreen
 import com.phequals7.muesli.ui.search.GlobalSearchScreen
+import com.phequals7.muesli.voicenotes.VoiceNoteAudioManager
+import kotlinx.coroutines.launch
+import java.util.UUID
 
 enum class DashboardTab(
     val label: String,
@@ -132,6 +140,51 @@ fun DashboardScreen(
     var showAudioImportSheet by remember { mutableStateOf(false) }
     var pendingMeetingId by remember { mutableStateOf<String?>(null) }
     var pendingDictationId by remember { mutableStateOf<String?>(null) }
+    var showInsights by remember { mutableStateOf(false) }
+    var activeNotepadSessionId by remember { mutableStateOf<String?>(null) }
+    var activeLongVoiceNoteSessionId by remember { mutableStateOf<String?>(null) }
+    var dismissedLongNoteForSessionId by remember { mutableStateOf<String?>(null) }
+
+    val scope = rememberCoroutineScope()
+    val captureState by VoiceNoteAudioManager.captureState.collectAsState()
+
+    // Auto-promote active Quick Note recordings into LongVoiceNoteScreen once past threshold.
+    LaunchedEffect(captureState, activeNotepadSessionId) {
+        val recording = captureState as? VoiceNoteAudioManager.CaptureState.Recording
+        if (recording == null) {
+            dismissedLongNoteForSessionId = null
+            return@LaunchedEffect
+        }
+        if (activeNotepadSessionId == null &&
+            activeLongVoiceNoteSessionId == null &&
+            dismissedLongNoteForSessionId != recording.sessionId &&
+            store.longVoiceNoteModeEnabled &&
+            recording.elapsedSeconds >= store.longVoiceNoteThresholdSeconds
+        ) {
+            activeLongVoiceNoteSessionId = recording.sessionId
+        }
+    }
+
+    fun startNewNotepad() {
+        val sessionId = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        scope.launch {
+            store.insertRecordingSession(
+                RecordingSession(
+                    id = sessionId,
+                    kind = "quickDictation",
+                    title = "Notepad",
+                    createdAt = now,
+                    startedAt = now,
+                    phase = "completed",
+                    isLongForm = true,
+                    startedAsNotepad = true,
+                    updatedAt = now,
+                ),
+            )
+            activeNotepadSessionId = sessionId
+        }
+    }
 
     val handleSearch: () -> Unit = {
         if (onSearchClick != null) {
@@ -216,6 +269,8 @@ fun DashboardScreen(
                                 store = store,
                                 onNavigateToSettings = { selectTab(DashboardTab.SETTINGS) },
                                 onImportAudioClick = { showAudioImportSheet = true },
+                                onOpenInsights = { showInsights = true },
+                                onStartNotepad = ::startNewNotepad,
                                 pendingMeetingId = pendingMeetingId,
                                 onConsumePendingMeetingId = { pendingMeetingId = null },
                                 pendingDictationId = pendingDictationId,
@@ -276,6 +331,8 @@ fun DashboardScreen(
                                     store = store,
                                     onNavigateToSettings = { selectTab(DashboardTab.SETTINGS) },
                                     onImportAudioClick = { showAudioImportSheet = true },
+                                    onOpenInsights = { showInsights = true },
+                                    onStartNotepad = ::startNewNotepad,
                                     pendingMeetingId = pendingMeetingId,
                                     onConsumePendingMeetingId = { pendingMeetingId = null },
                                     pendingDictationId = pendingDictationId,
@@ -351,6 +408,76 @@ fun DashboardScreen(
                 onDismiss = { showAudioImportSheet = false },
             )
         }
+
+        if (showInsights) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.backgroundBase),
+            ) {
+                InsightsScreen(
+                    store = store,
+                    onDismiss = { showInsights = false },
+                )
+            }
+        }
+
+        val notepadId = activeNotepadSessionId
+        if (notepadId != null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.backgroundBase),
+            ) {
+                NotepadScreen(
+                    store = store,
+                    sessionId = notepadId,
+                    onClose = { activeNotepadSessionId = null },
+                    onDiscarded = { activeNotepadSessionId = null },
+                )
+            }
+        }
+
+        val longNoteId = activeLongVoiceNoteSessionId
+        if (longNoteId != null) {
+            val activeRec = (captureState as? VoiceNoteAudioManager.CaptureState.Recording)
+                ?.takeIf { it.sessionId == longNoteId }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(colors.backgroundBase),
+            ) {
+                LongVoiceNoteScreen(
+                    store = store,
+                    sessionId = longNoteId,
+                    activeElapsedSeconds = activeRec?.elapsedSeconds ?: 0,
+                    activeLevel = activeRec?.inputLevel ?: 0f,
+                    isActivelyRecording = activeRec != null,
+                    onStopRecording = {
+                        VoiceNoteAudioManager.stopRecording(
+                            context = context,
+                            store = store,
+                            onCompleted = { result ->
+                                if (result == null) {
+                                    Toast.makeText(context, "No speech detected", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
+                        )
+                    },
+                    onDiscardRecording = {
+                        VoiceNoteAudioManager.discardRecording()
+                        activeLongVoiceNoteSessionId = null
+                    },
+                    onDismiss = {
+                        if (activeRec != null) {
+                            dismissedLongNoteForSessionId = longNoteId
+                        }
+                        activeLongVoiceNoteSessionId = null
+                    },
+                )
+            }
+        }
     }
 }
 
@@ -360,6 +487,8 @@ private fun DashboardSectionContent(
     store: SharedStore,
     onNavigateToSettings: () -> Unit,
     onImportAudioClick: () -> Unit,
+    onOpenInsights: () -> Unit,
+    onStartNotepad: () -> Unit,
     pendingMeetingId: String?,
     onConsumePendingMeetingId: () -> Unit,
     pendingDictationId: String?,
@@ -369,6 +498,8 @@ private fun DashboardSectionContent(
         DashboardTab.DICTATIONS -> VoiceNotesTab(
             store = store,
             onNavigateToSettings = onNavigateToSettings,
+            onOpenInsights = onOpenInsights,
+            onStartNotepad = onStartNotepad,
             initialDictationId = pendingDictationId,
             onInitialDictationConsumed = onConsumePendingDictationId,
         )

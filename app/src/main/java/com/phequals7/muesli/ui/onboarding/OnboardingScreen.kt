@@ -794,86 +794,21 @@ private fun SummaryStep(
     onPrimaryStateChange: (label: String, inProgress: Boolean, handler: () -> Unit) -> Unit,
     onFinish: () -> Unit,
 ) {
-    val context = LocalContext.current
-    val colors = MuesliTheme.colors
-    val scope = rememberCoroutineScope()
-    val authManager = remember { ChatGptAuthManager(context.applicationContext) }
-
-    var signedIn by remember { mutableStateOf(authManager.isAuthenticated) }
-    var signInInProgress by remember { mutableStateOf(false) }
-    var apiKey by remember { mutableStateOf(store.openRouterApiKey) }
-    var statusMessage by remember { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(signedIn, apiKey, signInInProgress) {
-        val label = if (signedIn || apiKey.isNotBlank()) "Finish" else "Finish without summaries"
-        onPrimaryStateChange(label, signInInProgress) {
-            store.openRouterApiKey = apiKey.trim()
-            store.summariesEnabled = signedIn || apiKey.isNotBlank()
+    LaunchedEffect(Unit) {
+        onPrimaryStateChange("Finish", false) {
             onFinish()
         }
     }
 
     OnboardingStepBody(
         title = "AI Summaries",
-        subtitle = "Optionally connect a provider to turn meeting transcripts into structured notes. You can do this later in Settings.",
+        subtitle = "Optionally connect a provider to turn meeting transcripts into structured notes. You can configure this anytime in Settings.",
         hasSkipButton = false,
     ) {
-        OnboardingCard {
-            Text("ChatGPT (recommended)", style = MuesliTypography.headline, color = colors.textPrimary)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(if (signedIn) colors.success else colors.textTertiary),
-                )
-                Spacer(modifier = Modifier.width(MuesliSpacing.s8))
-                Text(
-                    if (signedIn) "Signed in" else "Not signed in",
-                    style = MuesliTypography.callout,
-                    color = if (signedIn) colors.success else colors.textSecondary,
-                    modifier = Modifier.weight(1f),
-                )
-                if (signInInProgress) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(18.dp),
-                        strokeWidth = 2.dp,
-                        color = colors.accent,
-                    )
-                }
-            }
-            if (!signedIn) {
-                MuesliPrimaryButton(
-                    onClick = {
-                        signInInProgress = true
-                        statusMessage = null
-                        scope.launch {
-                            val error = authManager.signIn { intent -> context.startActivity(intent) }
-                            signInInProgress = false
-                            if (error == null) signedIn = true else statusMessage = error
-                        }
-                    },
-                    enabled = !signInInProgress,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Sign in with ChatGPT", color = colors.onAccent)
-                }
-            }
-        }
-        OnboardingCard {
-            Text("Or bring an OpenRouter key", style = MuesliTypography.headline, color = colors.textPrimary)
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it },
-                placeholder = { Text("sk-or-…", color = colors.textTertiary) },
-                singleLine = true,
-                textStyle = MuesliTypography.body,
-                colors = onboardingTextFieldColors(),
-                shape = RoundedCornerShape(MuesliCorners.small),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        statusMessage?.let { Text(it, style = MuesliTypography.caption, color = colors.destructive) }
+        com.phequals7.muesli.ui.dashboard.settings.SummarySettingsSection(
+            store = store,
+            showMasterToggle = true,
+        )
     }
 }
 
