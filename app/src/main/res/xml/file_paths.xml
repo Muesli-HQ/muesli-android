@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="meetings" path="meetings/" />
+    <files-path name="voicenotes" path="voicenotes/" />
+    <files-path name="imports" path="imports/" />
+    <files-path name="share" path="share/" />
+</paths>

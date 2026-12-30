@@ -1,5 +1,7 @@
 package com.phequals7.muesli
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -17,13 +19,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import android.content.Intent
+import androidx.core.content.IntentCompat
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
 import com.phequals7.muesli.theme.AppearanceController
 import com.phequals7.muesli.theme.MuesliTheme
+import com.phequals7.muesli.ui.`import`.AudioImportSheet
 import com.phequals7.muesli.ui.launch.LaunchWarmupScreen
 import kotlinx.coroutines.delay
 
@@ -34,11 +37,17 @@ class MainActivity : ComponentActivity() {
     private const val WARMUP_DISPLAY_CAP_MS = 5_000L
   }
 
+  private var pendingImportUri by mutableStateOf<Uri?>(null)
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
 
     AppearanceController.ensureInitialized(this)
     enableEdgeToEdge()
+
+    if (savedInstanceState == null) {
+      handleIncomingAudioIntent(intent)
+    }
 
     // Restore the quick-capture bubble across app launches when enabled.
     val store = SharedStore(this)
@@ -53,10 +62,11 @@ class MainActivity : ComponentActivity() {
           color = MaterialTheme.colorScheme.background
         ) {
           val context = this@MainActivity
+          val appStore = remember { SharedStore(context) }
           val shouldWarmup = remember {
             // Post-onboarding launches only, and only when the model exists
             // and isn't already warm (iOS shouldShowLaunchWarmup parity)
-            SharedStore(context).isOnboardingCompleted &&
+            appStore.isOnboardingCompleted &&
               ModelManager(context).isDownloaded() &&
               SherpaRecognizerHolder.warmState != SherpaRecognizerHolder.WarmState.READY
           }
@@ -91,9 +101,50 @@ class MainActivity : ComponentActivity() {
                 versionText = "v${packageManager.getPackageInfo(packageName, 0).versionName} (${packageManager.getPackageInfo(packageName, 0).longVersionCode})"
               )
             }
+
+            val importUri = pendingImportUri
+            if (!showWarmup && importUri != null) {
+              AudioImportSheet(
+                store = appStore,
+                initialUri = importUri,
+                onImported = { pendingImportUri = null },
+                onDismiss = { pendingImportUri = null },
+              )
+            }
           }
         }
       }
     }
+  }
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    handleIncomingAudioIntent(intent)
+  }
+
+  private fun handleIncomingAudioIntent(intent: Intent?) {
+    val uri = extractAudioUri(intent) ?: return
+    pendingImportUri = uri
+  }
+
+  private fun extractAudioUri(intent: Intent?): Uri? {
+    if (intent == null) return null
+    val uri = when (intent.action) {
+      Intent.ACTION_VIEW -> {
+        val data = intent.data ?: return null
+        val scheme = data.scheme?.lowercase()
+        if (scheme != "content" && scheme != "file") return null
+        data
+      }
+      Intent.ACTION_SEND -> {
+        IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java) ?: return null
+      }
+      else -> return null
+    }
+
+    val mime = intent.type ?: runCatching { contentResolver.getType(uri) }.getOrNull()
+    val isSupportedMime = mime == null || mime.startsWith("audio/") || mime.equals("video/mp4", ignoreCase = true)
+    return if (isSupportedMime) uri else null
   }
 }
