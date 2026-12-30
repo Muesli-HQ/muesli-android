@@ -38,8 +38,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.phequals7.muesli.audio.AudioInputRouteManager
 import com.phequals7.muesli.bubble.BubbleService
+import com.phequals7.muesli.cleanup.CleanupModelStore
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.CustomWord
+import com.phequals7.muesli.diagnostics.CopyDiagnosticsRow
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import com.phequals7.muesli.meetings.MeetingTemplate
 import com.phequals7.muesli.model.ModelManager
@@ -338,6 +340,7 @@ private fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    enabled: Boolean = true,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     val colors = MuesliTheme.colors
@@ -350,7 +353,7 @@ private fun ToggleRow(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = colors.accent,
+                tint = if (enabled) colors.accent else colors.textTertiary,
                 modifier = Modifier.size(20.dp),
             )
         }
@@ -358,11 +361,16 @@ private fun ToggleRow(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(title, style = MuesliTypography.headline, color = colors.textPrimary)
+            Text(
+                title,
+                style = MuesliTypography.headline,
+                color = if (enabled) colors.textPrimary else colors.textTertiary,
+            )
             Text(subtitle, style = MuesliTypography.caption, color = colors.textSecondary)
         }
         Switch(
             checked = checked,
+            enabled = enabled,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
                 checkedThumbColor = colors.onAccent,
@@ -435,6 +443,7 @@ private fun KeyboardSettings(store: SharedStore) {
     val context = LocalContext.current
     val colors = MuesliTheme.colors
     var keepMicReady by remember { mutableStateOf(store.keepMicReady) }
+    var showLiveTranscript by remember { mutableStateOf(store.inKeyboardLiveTranscript) }
 
     Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)) {
         SettingsCard {
@@ -446,6 +455,17 @@ private fun KeyboardSettings(store: SharedStore) {
                 onCheckedChange = {
                     keepMicReady = it
                     store.keepMicReady = it
+                },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
+            ToggleRow(
+                icon = Icons.Default.Subtitles,
+                title = "Show live transcript",
+                subtitle = "Display streaming partial words inside the keyboard strip while recording.",
+                checked = showLiveTranscript,
+                onCheckedChange = {
+                    showLiveTranscript = it
+                    store.inKeyboardLiveTranscript = it
                 },
             )
             HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
@@ -499,6 +519,10 @@ private fun VoiceNotesSettings(store: SharedStore) {
     }
     val routeManager = remember { AudioInputRouteManager(context) }
     var retainVoiceNoteAudio by remember { mutableStateOf(store.retainVoiceNoteAudio) }
+    val cleanupStore = remember(context) { CleanupModelStore.getInstance(context) }
+    val cleanupState by cleanupStore.state.collectAsState()
+    val cleanupReady = cleanupState is CleanupModelStore.State.Ready
+    var cleanUpVoiceNotes by remember { mutableStateOf(store.cleanUpVoiceNotes && cleanupReady) }
 
     Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)) {
         SettingsCard {
@@ -510,6 +534,22 @@ private fun VoiceNotesSettings(store: SharedStore) {
                 onCheckedChange = {
                     retainVoiceNoteAudio = it
                     store.retainVoiceNoteAudio = it
+                },
+            )
+            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
+            ToggleRow(
+                icon = Icons.Default.AutoFixHigh,
+                title = "Clean up voice notes",
+                subtitle = if (cleanupReady) {
+                    "Polish dictated text locally with the Qwen cleanup model."
+                } else {
+                    "Download the cleanup model under Models -> Cleanup to enable."
+                },
+                checked = cleanUpVoiceNotes,
+                enabled = cleanupReady,
+                onCheckedChange = {
+                    cleanUpVoiceNotes = it
+                    store.cleanUpVoiceNotes = it
                 },
             )
             HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
@@ -648,30 +688,10 @@ private fun micPreferenceSubtitle(
 
 @Composable
 private fun ModelsSettings(store: SharedStore) {
-    val colors = MuesliTheme.colors
-    var selectedId by remember { mutableStateOf(SpeechModels.byId(store.selectedModelId).id) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)) {
-        SpeechModels.all.forEach { model ->
-            SpeechModelCard(
-                model = model,
-                selected = model.id == selectedId,
-                onSelect = {
-                    selectedId = model.id
-                    store.selectedModelId = model.id
-                    SherpaRecognizerHolder.reset()
-                },
-            )
-        }
-        SettingsCard {
-            Text("About on-device models", style = MuesliTypography.headline, color = colors.textPrimary)
-            Text(
-                "All models run fully on-device via sherpa-onnx — audio never leaves this phone. The selected model is used for voice notes, the keyboard, and meetings.",
-                style = MuesliTypography.caption,
-                color = colors.textSecondary,
-            )
-        }
-    }
+    ModelsSettingsSection(
+        store = store,
+        cleanupContent = { CleanupModelCard() },
+    )
 }
 
 // ─────────────────────── Appearance ───────────────────────
@@ -980,6 +1000,8 @@ private fun AboutSettings(store: SharedStore) {
                     modifier = Modifier.size(16.dp),
                 )
             }
+            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
+            CopyDiagnosticsRow(store = store)
         }
 
         SettingsSectionLabel("Open Source Libraries")

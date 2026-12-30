@@ -13,7 +13,10 @@ import com.phequals7.muesli.ui.onboarding.OnboardingScreen
 import com.phequals7.muesli.ui.dashboard.DashboardScreen
 
 @Composable
-fun MainNavigation() {
+fun MainNavigation(
+  pendingShortcutAction: String? = null,
+  onShortcutActionConsumed: () -> Unit = {},
+) {
   val context = LocalContext.current
   val store = SharedStore(context)
 
@@ -36,7 +39,9 @@ fun MainNavigation() {
         }
         entry<Dashboard> {
           DashboardScreen(
-            modifier = Modifier.safeDrawingPadding()
+            modifier = Modifier.safeDrawingPadding(),
+            pendingShortcutAction = pendingShortcutAction,
+            onShortcutActionConsumed = onShortcutActionConsumed,
           )
         }
       },

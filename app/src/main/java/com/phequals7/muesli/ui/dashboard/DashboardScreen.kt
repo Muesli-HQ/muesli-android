@@ -1,7 +1,10 @@
 package com.phequals7.muesli.ui.dashboard
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -122,6 +125,8 @@ private val WIDE_BREAKPOINT = 700.dp
 fun DashboardScreen(
     modifier: Modifier = Modifier,
     onSearchClick: (() -> Unit)? = null,
+    pendingShortcutAction: String? = null,
+    onShortcutActionConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -198,6 +203,30 @@ fun DashboardScreen(
         if (tab != activeTab) {
             activeTab = tab
             MuesliHaptics.tabSelect(view)
+        }
+    }
+
+    LaunchedEffect(pendingShortcutAction) {
+        when (pendingShortcutAction) {
+            "com.phequals7.muesli.action.QUICK_NOTE" -> {
+                selectTab(DashboardTab.DICTATIONS)
+                val hasMicPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO,
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasMicPermission && captureState is VoiceNoteAudioManager.CaptureState.Idle) {
+                    VoiceNoteAudioManager.startRecording(
+                        context = context,
+                        store = store,
+                        onError = { err -> Toast.makeText(context, err, Toast.LENGTH_SHORT).show() },
+                    )
+                }
+                onShortcutActionConsumed()
+            }
+            "com.phequals7.muesli.action.START_MEETING" -> {
+                selectTab(DashboardTab.MEETINGS)
+                onShortcutActionConsumed()
+            }
         }
     }
 

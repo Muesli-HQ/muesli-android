@@ -39,9 +39,12 @@ class MainActivity : ComponentActivity() {
   companion object {
     /** iOS LaunchWarmupContainer: max time the warmup screen stays up. */
     private const val WARMUP_DISPLAY_CAP_MS = 5_000L
+    const val ACTION_QUICK_NOTE = "com.phequals7.muesli.action.QUICK_NOTE"
+    const val ACTION_START_MEETING = "com.phequals7.muesli.action.START_MEETING"
   }
 
   private var pendingImportUri by mutableStateOf<Uri?>(null)
+  private var pendingShortcutAction by mutableStateOf<String?>(null)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -51,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
     if (savedInstanceState == null) {
       handleIncomingAudioIntent(intent)
+      handleShortcutIntent(intent)
       lifecycleScope.launch(Dispatchers.IO) {
         RecoveryManager.scanAndMarkInterrupted(applicationContext)
       }
@@ -97,7 +101,10 @@ class MainActivity : ComponentActivity() {
           }
 
           Box {
-            MainNavigation()
+            MainNavigation(
+              pendingShortcutAction = if (!showWarmup) pendingShortcutAction else null,
+              onShortcutActionConsumed = { pendingShortcutAction = null },
+            )
             androidx.compose.animation.AnimatedVisibility(
               visible = showWarmup,
               exit = fadeOut(animationSpec = tween(320)),
@@ -128,6 +135,14 @@ class MainActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     handleIncomingAudioIntent(intent)
+    handleShortcutIntent(intent)
+  }
+
+  private fun handleShortcutIntent(intent: Intent?) {
+    val action = intent?.action ?: return
+    if (action == ACTION_QUICK_NOTE || action == ACTION_START_MEETING) {
+      pendingShortcutAction = action
+    }
   }
 
   private fun handleIncomingAudioIntent(intent: Intent?) {
