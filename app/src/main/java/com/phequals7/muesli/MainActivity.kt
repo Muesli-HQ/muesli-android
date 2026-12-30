@@ -20,15 +20,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.core.content.IntentCompat
+import androidx.lifecycle.lifecycleScope
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
+import com.phequals7.muesli.meetings.RecoveryManager
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
 import com.phequals7.muesli.theme.AppearanceController
 import com.phequals7.muesli.theme.MuesliTheme
 import com.phequals7.muesli.ui.`import`.AudioImportSheet
 import com.phequals7.muesli.ui.launch.LaunchWarmupScreen
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -47,6 +51,9 @@ class MainActivity : ComponentActivity() {
 
     if (savedInstanceState == null) {
       handleIncomingAudioIntent(intent)
+      lifecycleScope.launch(Dispatchers.IO) {
+        RecoveryManager.scanAndMarkInterrupted(applicationContext)
+      }
     }
 
     // Restore the quick-capture bubble across app launches when enabled.

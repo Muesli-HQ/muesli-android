@@ -141,6 +141,8 @@ fun VoiceNotesTab(
     onNavigateToSettings: () -> Unit,
     onOpenInsights: () -> Unit = {},
     onStartNotepad: (() -> Unit)? = null,
+    initialDictationId: String? = null,
+    onInitialDictationConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -168,6 +170,13 @@ fun VoiceNotesTab(
         is VoiceNoteAudioManager.CaptureState.Recording -> state.elapsedSeconds
         is VoiceNoteAudioManager.CaptureState.Transcribing -> state.elapsedSeconds
         VoiceNoteAudioManager.CaptureState.Idle -> 0
+    }
+
+    LaunchedEffect(initialDictationId) {
+        if (!initialDictationId.isNullOrBlank()) {
+            selectedDetailDictationId = initialDictationId
+            onInitialDictationConsumed()
+        }
     }
 
     LaunchedEffect(Unit) {

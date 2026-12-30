@@ -106,6 +106,8 @@ fun MeetingsTab(
     store: SharedStore,
     onNavigateToSettings: () -> Unit,
     onImportAudioClick: (() -> Unit)? = null,
+    initialMeetingId: String? = null,
+    onInitialMeetingConsumed: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -128,6 +130,13 @@ fun MeetingsTab(
     val retranscribingIds by MeetingReprocessor.retranscribingIds.collectAsState()
 
     val modelReady = remember { ModelManager(context.applicationContext).isDownloaded() }
+
+    LaunchedEffect(initialMeetingId) {
+        if (!initialMeetingId.isNullOrBlank()) {
+            selectedMeetingId = initialMeetingId
+            onInitialMeetingConsumed()
+        }
+    }
 
     LaunchedEffect(Unit) {
         store.getRecordingSessionsFlow().collect { list ->

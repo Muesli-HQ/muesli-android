@@ -497,8 +497,22 @@ private fun VoiceNotesSettings(store: SharedStore) {
         mutableStateOf(AudioInputRouteManager.MicPreference.fromId(store.micPreference))
     }
     val routeManager = remember { AudioInputRouteManager(context) }
+    var retainVoiceNoteAudio by remember { mutableStateOf(store.retainVoiceNoteAudio) }
 
     Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)) {
+        SettingsCard {
+            ToggleRow(
+                icon = Icons.Default.GraphicEq,
+                title = "Save voice note audio",
+                subtitle = "Keep WAV recordings on this device so you can play them back, export, or re-transcribe later.",
+                checked = retainVoiceNoteAudio,
+                onCheckedChange = {
+                    retainVoiceNoteAudio = it
+                    store.retainVoiceNoteAudio = it
+                },
+            )
+        }
+
         SettingsCard {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

@@ -1,7 +1,6 @@
 package com.phequals7.muesli.ui.dashboard
 
 import android.content.Context
-import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
@@ -61,9 +60,12 @@ import com.phequals7.muesli.theme.MuesliTypography
 import com.phequals7.muesli.ui.components.MuesliGlassIconButton
 import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.muesliPressable
+import com.phequals7.muesli.audio.AudioImportDestination
+import com.phequals7.muesli.ui.`import`.AudioImportSheet
 import com.phequals7.muesli.ui.dashboard.meetings.MeetingsTab
 import com.phequals7.muesli.ui.dashboard.settings.SettingsTab
 import com.phequals7.muesli.ui.dashboard.voicenotes.VoiceNotesTab
+import com.phequals7.muesli.ui.search.GlobalSearchScreen
 
 enum class DashboardTab(
     val label: String,
@@ -126,12 +128,16 @@ fun DashboardScreen(
     }
     var activeTab by remember { mutableStateOf(pinnedTabs.first()) }
     var isDrawerOpen by remember { mutableStateOf(false) }
+    var showGlobalSearch by remember { mutableStateOf(false) }
+    var showAudioImportSheet by remember { mutableStateOf(false) }
+    var pendingMeetingId by remember { mutableStateOf<String?>(null) }
+    var pendingDictationId by remember { mutableStateOf<String?>(null) }
 
     val handleSearch: () -> Unit = {
         if (onSearchClick != null) {
             onSearchClick()
         } else {
-            Toast.makeText(context, "Search coming soon", Toast.LENGTH_SHORT).show()
+            showGlobalSearch = true
         }
     }
 
@@ -209,6 +215,11 @@ fun DashboardScreen(
                                 tab = activeTab,
                                 store = store,
                                 onNavigateToSettings = { selectTab(DashboardTab.SETTINGS) },
+                                onImportAudioClick = { showAudioImportSheet = true },
+                                pendingMeetingId = pendingMeetingId,
+                                onConsumePendingMeetingId = { pendingMeetingId = null },
+                                pendingDictationId = pendingDictationId,
+                                onConsumePendingDictationId = { pendingDictationId = null },
                             )
                         }
                     }
@@ -264,6 +275,11 @@ fun DashboardScreen(
                                     tab = pageTab,
                                     store = store,
                                     onNavigateToSettings = { selectTab(DashboardTab.SETTINGS) },
+                                    onImportAudioClick = { showAudioImportSheet = true },
+                                    pendingMeetingId = pendingMeetingId,
+                                    onConsumePendingMeetingId = { pendingMeetingId = null },
+                                    pendingDictationId = pendingDictationId,
+                                    onConsumePendingDictationId = { pendingDictationId = null },
                                 )
                             }
                         }
@@ -300,6 +316,41 @@ fun DashboardScreen(
                 )
             }
         }
+
+        if (showGlobalSearch) {
+            GlobalSearchScreen(
+                store = store,
+                onOpenMatch = { match ->
+                    showGlobalSearch = false
+                    if (match.kind == "Meeting") {
+                        pendingMeetingId = match.sessionId
+                        selectTab(DashboardTab.MEETINGS)
+                    } else {
+                        pendingDictationId = match.resultId
+                        selectTab(DashboardTab.DICTATIONS)
+                    }
+                },
+                onDismiss = { showGlobalSearch = false },
+            )
+        }
+
+        if (showAudioImportSheet) {
+            AudioImportSheet(
+                store = store,
+                initialDestination = AudioImportDestination.MEETING,
+                onImported = { imported ->
+                    showAudioImportSheet = false
+                    if (imported.destination == AudioImportDestination.MEETING) {
+                        pendingMeetingId = imported.sessionId
+                        selectTab(DashboardTab.MEETINGS)
+                    } else {
+                        pendingDictationId = imported.dictationResultId
+                        selectTab(DashboardTab.DICTATIONS)
+                    }
+                },
+                onDismiss = { showAudioImportSheet = false },
+            )
+        }
     }
 }
 
@@ -308,15 +359,25 @@ private fun DashboardSectionContent(
     tab: DashboardTab,
     store: SharedStore,
     onNavigateToSettings: () -> Unit,
+    onImportAudioClick: () -> Unit,
+    pendingMeetingId: String?,
+    onConsumePendingMeetingId: () -> Unit,
+    pendingDictationId: String?,
+    onConsumePendingDictationId: () -> Unit,
 ) {
     when (tab) {
         DashboardTab.DICTATIONS -> VoiceNotesTab(
             store = store,
             onNavigateToSettings = onNavigateToSettings,
+            initialDictationId = pendingDictationId,
+            onInitialDictationConsumed = onConsumePendingDictationId,
         )
         DashboardTab.MEETINGS -> MeetingsTab(
             store = store,
             onNavigateToSettings = onNavigateToSettings,
+            onImportAudioClick = onImportAudioClick,
+            initialMeetingId = pendingMeetingId,
+            onInitialMeetingConsumed = onConsumePendingMeetingId,
         )
         DashboardTab.SETTINGS -> SettingsTab(store)
     }
