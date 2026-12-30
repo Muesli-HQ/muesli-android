@@ -69,6 +69,8 @@ class MuesliInputMethodService : InputMethodService(), LifecycleOwner, SavedStat
         super.onStartInputView(info, restarting)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
 
+        keyboardController.refreshState()
+
         // "Keep mic ready" (iOS session-mode parity): prewarm the recognizer
         // as soon as the keyboard opens so recording starts instantly — but
         // capture only begins on an explicit tap of the mic button. The mic

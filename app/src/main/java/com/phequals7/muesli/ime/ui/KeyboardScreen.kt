@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.inputmethodservice.InputMethodService
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -14,6 +13,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Public
@@ -21,7 +22,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
@@ -50,8 +55,9 @@ import kotlinx.coroutines.launch
 
 /**
  * Muesli dictation keyboard. Layout mirrors muesli-ios KeyboardRootView.swift:
- * grab handle pill, brand header with dismiss chevron, refined listening strip,
- * Cancel/Stop actions, punctuation row, utility row, and settings/globe/colon bar.
+ * grab handle pill, brand header with model switcher capsule and dismiss chevron,
+ * refined active strip (waveform or live rolling transcript), Cancel/Stop actions,
+ * idle "Insert latest" capsule, punctuation row, utility row, and settings/globe/colon bar.
  */
 @Composable
 fun KeyboardScreen(
@@ -67,11 +73,21 @@ fun KeyboardScreen(
     val isRecording = state == KeyboardState.RECORDING
     val isTranscribing = state == KeyboardState.TRANSCRIBING
     val isActive = isRecording || isTranscribing
+    val showsLiveTranscriptInStrip = controller.showLiveTranscript && partialText.isNotBlank()
+
+    var modelMenuExpanded by remember { mutableStateOf(false) }
 
     val statusColor = when {
         isRecording -> colors.recording
         isTranscribing -> colors.transcribing
         else -> colors.accent
+    }
+
+    val openMainActivity = {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
     }
 
     Box(
@@ -102,7 +118,7 @@ fun KeyboardScreen(
                         .background(colors.textSecondary.copy(alpha = 0.55f)),
                 )
 
-                // Brand header: icon + wordmark + status + dismiss chevron
+                // Brand header: icon + wordmark + model switcher capsule + dismiss chevron
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
@@ -120,17 +136,120 @@ fun KeyboardScreen(
                         text = "muesli",
                         style = MuesliTypography.title3.copy(fontWeight = FontWeight.Bold),
                         color = colors.textPrimary,
+                        maxLines = 1,
                         modifier = Modifier.weight(1f),
                     )
-                    if (!isActive) {
-                        Text(
-                            text = statusText,
-                            style = MuesliTypography.caption,
-                            color = colors.textSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
+
+                    // Model switcher capsule (iOS transcriptionModelMenu parity)
+                    Box {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier
+                                .height(30.dp)
+                                .muesliPressable(scale = 0.94f)
+                                .clip(CircleShape)
+                                .background(colors.accent.copy(alpha = 0.10f))
+                                .border(1.dp, colors.accent.copy(alpha = 0.30f), CircleShape)
+                                .clickable { modelMenuExpanded = true }
+                                .padding(horizontal = 9.dp),
+                        ) {
+                            Text(
+                                text = controller.selectedModel.shortName,
+                                style = MuesliTypography.captionMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 120.dp),
+                            )
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Switch transcription model",
+                                tint = colors.textPrimary,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = modelMenuExpanded,
+                            onDismissRequest = { modelMenuExpanded = false },
+                        ) {
+                            Text(
+                                text = "Transcription model",
+                                style = MuesliTypography.captionMedium,
+                                color = colors.textTertiary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                            )
+                            if (controller.readyModels.isEmpty()) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = "No downloaded models",
+                                            style = MuesliTypography.callout,
+                                            color = colors.textTertiary,
+                                        )
+                                    },
+                                    enabled = false,
+                                    onClick = {},
+                                )
+                            } else {
+                                controller.readyModels.forEach { model ->
+                                    val isSelected = model.id == controller.selectedModel.id
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "${model.displayName} · ${model.capabilityLabel}",
+                                                style = MuesliTypography.callout,
+                                                color = colors.textPrimary,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        },
+                                        leadingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Selected",
+                                                    tint = colors.accent,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
+                                        } else {
+                                            null
+                                        },
+                                        enabled = controller.canSelectModel,
+                                        onClick = {
+                                            modelMenuExpanded = false
+                                            controller.selectModel(model)
+                                        },
+                                    )
+                                }
+                            }
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Manage downloaded models…",
+                                        style = MuesliTypography.callout,
+                                        color = colors.textPrimary,
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Default.Settings,
+                                        contentDescription = null,
+                                        tint = colors.textSecondary,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                },
+                                onClick = {
+                                    modelMenuExpanded = false
+                                    openMainActivity()
+                                },
+                            )
+                        }
                     }
+
                     // Dismiss keyboard chevron button
                     Box(
                         contentAlignment = Alignment.Center,
@@ -151,7 +270,7 @@ fun KeyboardScreen(
                     }
                 }
 
-                // Refined active waveform strip (status dot/spinner + label + waveform)
+                // Refined active strip: status dot/spinner + label + live transcript (head-truncated) or waveform
                 if (isActive) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -190,28 +309,27 @@ fun KeyboardScreen(
                                 maxLines = 1,
                             )
                         }
-                        MuesliInlineWaveform(
-                            mode = if (isRecording) MuesliWaveformMode.Level else MuesliWaveformMode.Waiting,
-                            color = statusColor,
-                            level = if (isRecording) controller.inputLevel else null,
-                            barCount = 34,
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(28.dp),
-                        )
+                        if (showsLiveTranscriptInStrip) {
+                            Text(
+                                text = partialText,
+                                style = MuesliTypography.captionMedium,
+                                color = colors.textPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.StartEllipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        } else {
+                            MuesliInlineWaveform(
+                                mode = if (isRecording) MuesliWaveformMode.Level else MuesliWaveformMode.Waiting,
+                                color = statusColor,
+                                level = if (isRecording) controller.inputLevel else null,
+                                barCount = 34,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(28.dp),
+                            )
+                        }
                     }
-                }
-
-                // Real-time partial results
-                AnimatedVisibility(visible = partialText.isNotEmpty()) {
-                    Text(
-                        text = partialText,
-                        style = MuesliTypography.callout,
-                        color = colors.textPrimary,
-                        modifier = Modifier
-                            .padding(top = MuesliSpacing.s8)
-                            .fillMaxWidth(),
-                    )
                 }
 
                 Spacer(modifier = Modifier.height(MuesliSpacing.s8))
@@ -289,6 +407,48 @@ fun KeyboardScreen(
                             color = fg,
                         )
                     }
+
+                    if (!isTranscribing) {
+                        if (controller.canInsertLatest) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(32.dp)
+                                    .muesliPressable(scale = 0.97f)
+                                    .clip(CircleShape)
+                                    .background(colors.recording.copy(alpha = 0.14f))
+                                    .clickable { controller.insertLatestDictation() },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = null,
+                                    tint = colors.recording,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Insert latest",
+                                    style = MuesliTypography.captionMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colors.recording,
+                                    maxLines = 1,
+                                )
+                            }
+                        } else if (statusText.isNotBlank()) {
+                            Text(
+                                text = statusText,
+                                style = MuesliTypography.caption,
+                                color = colors.textSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(top = 6.dp),
+                            )
+                        }
+                    }
                 }
             }
 
@@ -344,12 +504,7 @@ fun KeyboardScreen(
                 KeyboardIconKey(
                     icon = Icons.Default.Settings,
                     contentDescription = "Open Muesli settings",
-                    onClick = {
-                        val intent = Intent(context, MainActivity::class.java).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        runCatching { context.startActivity(intent) }
-                    },
+                    onClick = { openMainActivity() },
                 )
                 KeyboardIconKey(
                     icon = Icons.Default.Public,

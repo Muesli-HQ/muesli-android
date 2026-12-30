@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_note"
+        android:enabled="true"
+        android:icon="@drawable/ic_muesli_logo"
+        android:shortcutShortLabel="@string/shortcut_quick_note_short"
+        android:shortcutLongLabel="@string/shortcut_quick_note_long">
+        <intent
+            android:action="com.phequals7.muesli.action.QUICK_NOTE"
+            android:targetPackage="com.phequals7.muesli"
+            android:targetClass="com.phequals7.muesli.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="start_meeting"
+        android:enabled="true"
+        android:icon="@drawable/ic_muesli_logo"
+        android:shortcutShortLabel="@string/shortcut_start_meeting_short"
+        android:shortcutLongLabel="@string/shortcut_start_meeting_long">
+        <intent
+            android:action="com.phequals7.muesli.action.START_MEETING"
+            android:targetPackage="com.phequals7.muesli"
+            android:targetClass="com.phequals7.muesli.MainActivity" />
+    </shortcut>
+</shortcuts>
