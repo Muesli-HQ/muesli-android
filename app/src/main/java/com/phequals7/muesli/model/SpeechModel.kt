@@ -4,7 +4,31 @@ import android.content.Context
 import com.phequals7.muesli.data.SharedStore
 
 /** Decoder architecture of an on-device ASR model (drives the sherpa-onnx config branch). */
-enum class SpeechModelKind { NEMO_TRANSDUCER, NEMO_CTC }
+enum class SpeechModelKind {
+    NEMO_TRANSDUCER,
+    NEMO_CTC,
+    WHISPER,
+    ONLINE_TRANSDUCER,
+    ;
+
+    val defaultFamily: SpeechModelFamily
+        get() = when (this) {
+            NEMO_TRANSDUCER, NEMO_CTC -> SpeechModelFamily.PARAKEET
+            WHISPER -> SpeechModelFamily.WHISPER
+            ONLINE_TRANSDUCER -> SpeechModelFamily.STREAMING
+        }
+}
+
+/** Grouping for the Settings -> Models family cards (mirrors iOS LocalTranscriptionModelFamily). */
+enum class SpeechModelFamily(val title: String) {
+    PARAKEET("Parakeet"),
+    WHISPER("Whisper"),
+    STREAMING("Streaming"),
+    ;
+
+    val models: List<SpeechModel>
+        get() = SpeechModels.byFamily(this)
+}
 
 /**
  * One downloadable on-device speech model.
@@ -23,20 +47,69 @@ data class SpeechModel(
     val files: List<ModelManager.ModelFile>,
     val packagedAsTarBz2: Boolean = false,
     val requiredOutputs: List<String> = emptyList(),
+    val family: SpeechModelFamily = kind.defaultFamily,
+    val languages: List<String> = emptyList(),
+    val license: String? = null,
+    val encoderFile: String = "encoder.int8.onnx",
+    val decoderFile: String = "decoder.int8.onnx",
+    val joinerFile: String = "joiner.int8.onnx",
+    val tokensFile: String = "tokens.txt",
+    val sherpaModelType: String = "",
+    val whisperLanguage: String = "en",
 ) {
     val totalSizeBytes: Long get() = files.sumOf { it.sizeBytes }
 
     /** Files that must exist for the model to be considered usable. */
     val expectedFiles: List<String>
         get() = if (packagedAsTarBz2) requiredOutputs else files.map { it.name }
+
+    /** True for true streaming recognizers (word-by-word partial transcripts via OnlineRecognizer). */
+    val supportsRealtimeStreaming: Boolean
+        get() = kind == SpeechModelKind.ONLINE_TRANSDUCER
+
+    /** Short chip label describing the decoder architecture. */
+    val architectureLabel: String
+        get() = when (kind) {
+            SpeechModelKind.NEMO_TRANSDUCER -> "TDT"
+            SpeechModelKind.NEMO_CTC -> "CTC"
+            SpeechModelKind.WHISPER -> "Whisper"
+            SpeechModelKind.ONLINE_TRANSDUCER -> "Streaming"
+        }
 }
 
 /**
  * Catalog of on-device ASR models, mirroring the muesli-ios model picker
  * (LocalTranscriptionModel). All run through the same sherpa-onnx runtime;
- * they differ in decoder architecture and download size.
+ * they differ in decoder architecture, streaming support, and download size.
  */
 object SpeechModels {
+
+    private val PARAKEET_V3_LANGUAGES = listOf(
+        "Bulgarian", "Croatian", "Czech", "Danish", "Dutch",
+        "English", "Estonian", "Finnish", "French", "German",
+        "Greek", "Hungarian", "Italian", "Latvian", "Lithuanian",
+        "Maltese", "Polish", "Portuguese", "Romanian", "Slovak",
+        "Slovenian", "Spanish", "Swedish", "Russian", "Ukrainian",
+    ).sorted()
+
+    private val WHISPER_MULTILINGUAL_LANGUAGES = listOf(
+        "Afrikaans", "Albanian", "Amharic", "Arabic", "Armenian", "Assamese",
+        "Azerbaijani", "Bashkir", "Basque", "Belarusian", "Bengali", "Bosnian",
+        "Breton", "Bulgarian", "Burmese", "Cantonese", "Catalan", "Chinese",
+        "Croatian", "Czech", "Danish", "Dutch", "English", "Estonian", "Faroese",
+        "Finnish", "French", "Galician", "Georgian", "German", "Greek", "Gujarati",
+        "Haitian Creole", "Hausa", "Hawaiian", "Hebrew", "Hindi", "Hungarian",
+        "Icelandic", "Indonesian", "Italian", "Japanese", "Javanese", "Kannada",
+        "Kazakh", "Khmer", "Korean", "Lao", "Latin", "Latvian", "Lingala",
+        "Lithuanian", "Luxembourgish", "Macedonian", "Malagasy", "Malay",
+        "Malayalam", "Maltese", "Maori", "Marathi", "Mongolian", "Nepali",
+        "Norwegian", "Nynorsk", "Occitan", "Pashto", "Persian", "Polish",
+        "Portuguese", "Punjabi", "Romanian", "Russian", "Sanskrit", "Serbian",
+        "Shona", "Sindhi", "Sinhala", "Slovak", "Slovenian", "Somali", "Spanish",
+        "Sundanese", "Swahili", "Swedish", "Tagalog", "Tajik", "Tamil", "Tatar",
+        "Telugu", "Thai", "Tibetan", "Turkish", "Turkmen", "Ukrainian", "Urdu",
+        "Uzbek", "Vietnamese", "Welsh", "Yiddish", "Yoruba",
+    )
 
     /** iOS parity: Parakeet v3 600M multilingual (FluidAudio parakeet-v3). */
     val PARAKEET_V3 = SpeechModel(
@@ -68,6 +141,14 @@ object SpeechModels {
                 651_000_000L,
             ),
         ),
+        family = SpeechModelFamily.PARAKEET,
+        languages = PARAKEET_V3_LANGUAGES,
+        license = "CC BY 4.0 · NVIDIA NeMo",
+        encoderFile = "encoder.int8.onnx",
+        decoderFile = "decoder.int8.onnx",
+        joinerFile = "joiner.int8.onnx",
+        tokensFile = "tokens.txt",
+        sherpaModelType = "nemo_transducer",
     )
 
     /**
@@ -91,12 +172,202 @@ object SpeechModels {
         ),
         packagedAsTarBz2 = true,
         requiredOutputs = listOf("tokens.txt", "model.int8.onnx"),
+        family = SpeechModelFamily.PARAKEET,
+        languages = listOf("English"),
+        license = "CC BY 4.0 · NVIDIA NeMo",
+        tokensFile = "tokens.txt",
+        sherpaModelType = "nemo_ctc",
     )
 
-    val all: List<SpeechModel> = listOf(PARAKEET_V3, PARAKEET_110M)
+    /**
+     * Whisper Tiny English (int8) from official k2-fsa/sherpa-onnx `asr-models` release.
+     * Archive verified HTTP 200 (118,071,777 bytes).
+     */
+    val WHISPER_TINY_EN = SpeechModel(
+        id = "whisper-tiny-en-int8",
+        displayName = "Whisper Tiny English",
+        shortName = "Whisper Tiny",
+        capabilityLabel = "English only",
+        detail = "The quickest English-only Whisper option for lightweight notes.",
+        kind = SpeechModelKind.WHISPER,
+        files = listOf(
+            ModelManager.ModelFile(
+                "model.tar.bz2",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-tiny.en.tar.bz2",
+                118_071_777L,
+            ),
+        ),
+        packagedAsTarBz2 = true,
+        requiredOutputs = listOf(
+            "tiny.en-encoder.int8.onnx",
+            "tiny.en-decoder.int8.onnx",
+            "tiny.en-tokens.txt",
+        ),
+        family = SpeechModelFamily.WHISPER,
+        languages = listOf("English"),
+        license = "MIT · OpenAI Whisper",
+        encoderFile = "tiny.en-encoder.int8.onnx",
+        decoderFile = "tiny.en-decoder.int8.onnx",
+        tokensFile = "tiny.en-tokens.txt",
+        sherpaModelType = "whisper",
+        whisperLanguage = "en",
+    )
+
+    /**
+     * Whisper Small English (int8) from official k2-fsa/sherpa-onnx `asr-models` release.
+     * Archive verified HTTP 200 (635,693,775 bytes).
+     */
+    val WHISPER_SMALL_EN = SpeechModel(
+        id = "whisper-small-en-int8",
+        displayName = "Whisper Small English",
+        shortName = "Whisper Small",
+        capabilityLabel = "English only",
+        detail = "A balanced English-only Whisper option for everyday dictation.",
+        kind = SpeechModelKind.WHISPER,
+        files = listOf(
+            ModelManager.ModelFile(
+                "model.tar.bz2",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-small.en.tar.bz2",
+                635_693_775L,
+            ),
+        ),
+        packagedAsTarBz2 = true,
+        requiredOutputs = listOf(
+            "small.en-encoder.int8.onnx",
+            "small.en-decoder.int8.onnx",
+            "small.en-tokens.txt",
+        ),
+        family = SpeechModelFamily.WHISPER,
+        languages = listOf("English"),
+        license = "MIT · OpenAI Whisper",
+        encoderFile = "small.en-encoder.int8.onnx",
+        decoderFile = "small.en-decoder.int8.onnx",
+        tokensFile = "small.en-tokens.txt",
+        sherpaModelType = "whisper",
+        whisperLanguage = "en",
+    )
+
+    /**
+     * Whisper Large v3 Turbo (int8) from official k2-fsa/sherpa-onnx `asr-models` release.
+     * Archive verified HTTP 200 (563,790,207 bytes). Auto-detects language across 99+ languages.
+     */
+    val WHISPER_TURBO = SpeechModel(
+        id = "whisper-large-v3-turbo-int8",
+        displayName = "Whisper Large v3 Turbo",
+        shortName = "Whisper Turbo",
+        capabilityLabel = "Multilingual · 99+ languages",
+        detail = "Whisper's strongest multilingual option, for mixed languages and difficult audio.",
+        kind = SpeechModelKind.WHISPER,
+        files = listOf(
+            ModelManager.ModelFile(
+                "model.tar.bz2",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-whisper-turbo.tar.bz2",
+                563_790_207L,
+            ),
+        ),
+        packagedAsTarBz2 = true,
+        requiredOutputs = listOf(
+            "turbo-encoder.int8.onnx",
+            "turbo-decoder.int8.onnx",
+            "turbo-tokens.txt",
+        ),
+        family = SpeechModelFamily.WHISPER,
+        languages = WHISPER_MULTILINGUAL_LANGUAGES,
+        license = "MIT · OpenAI Whisper",
+        encoderFile = "turbo-encoder.int8.onnx",
+        decoderFile = "turbo-decoder.int8.onnx",
+        tokensFile = "turbo-tokens.txt",
+        sherpaModelType = "whisper",
+        whisperLanguage = "",
+    )
+
+    /**
+     * Streaming Zipformer English 20M (Apache 2.0) via OnlineRecognizer.
+     * Archive verified HTTP 200 (127,887,156 bytes).
+     */
+    val STREAMING_ZIPFORMER_EN_20M = SpeechModel(
+        id = "streaming-zipformer-en-20m-int8",
+        displayName = "Streaming Zipformer 20M",
+        shortName = "Zipformer 20M",
+        capabilityLabel = "English realtime",
+        detail = "True word-by-word streaming English recognition as you speak, with low latency and Apache 2.0 license.",
+        kind = SpeechModelKind.ONLINE_TRANSDUCER,
+        files = listOf(
+            ModelManager.ModelFile(
+                "model.tar.bz2",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-20M-2023-02-17.tar.bz2",
+                127_887_156L,
+            ),
+        ),
+        packagedAsTarBz2 = true,
+        requiredOutputs = listOf(
+            "encoder-epoch-99-avg-1.int8.onnx",
+            "decoder-epoch-99-avg-1.onnx",
+            "joiner-epoch-99-avg-1.int8.onnx",
+            "tokens.txt",
+        ),
+        family = SpeechModelFamily.STREAMING,
+        languages = listOf("English"),
+        license = "Apache 2.0 · Icefall / k2-fsa",
+        encoderFile = "encoder-epoch-99-avg-1.int8.onnx",
+        decoderFile = "decoder-epoch-99-avg-1.onnx",
+        joinerFile = "joiner-epoch-99-avg-1.int8.onnx",
+        tokensFile = "tokens.txt",
+        sherpaModelType = "zipformer",
+    )
+
+    /**
+     * Streaming Zipformer English Kroko (ultra-compact 57 MB, CC BY-SA) via OnlineRecognizer.
+     * Archive verified HTTP 200 (57,267,600 bytes).
+     */
+    val STREAMING_ZIPFORMER_EN_KROKO = SpeechModel(
+        id = "streaming-zipformer-en-kroko",
+        displayName = "Streaming Zipformer Kroko",
+        shortName = "Zipformer Kroko",
+        capabilityLabel = "English realtime",
+        detail = "Compact streaming English model (57 MB) for instant word-by-word live captions.",
+        kind = SpeechModelKind.ONLINE_TRANSDUCER,
+        files = listOf(
+            ModelManager.ModelFile(
+                "model.tar.bz2",
+                "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-en-kroko-2025-08-06.tar.bz2",
+                57_267_600L,
+            ),
+        ),
+        packagedAsTarBz2 = true,
+        requiredOutputs = listOf(
+            "encoder.onnx",
+            "decoder.onnx",
+            "joiner.onnx",
+            "tokens.txt",
+        ),
+        family = SpeechModelFamily.STREAMING,
+        languages = listOf("English"),
+        license = "CC BY-SA · Banafo Kroko",
+        encoderFile = "encoder.onnx",
+        decoderFile = "decoder.onnx",
+        joinerFile = "joiner.onnx",
+        tokensFile = "tokens.txt",
+        sherpaModelType = "zipformer2",
+    )
+
+    val all: List<SpeechModel> = listOf(
+        PARAKEET_V3,
+        PARAKEET_110M,
+        WHISPER_TINY_EN,
+        WHISPER_SMALL_EN,
+        WHISPER_TURBO,
+        STREAMING_ZIPFORMER_EN_20M,
+        STREAMING_ZIPFORMER_EN_KROKO,
+    )
+
+    val families: List<SpeechModelFamily> = SpeechModelFamily.entries
 
     /** Existing installs already have v3 downloaded, so it stays the default. */
     const val DEFAULT_ID = "parakeet-tdt-0.6b-v3-int8"
+
+    fun byFamily(family: SpeechModelFamily): List<SpeechModel> =
+        all.filter { it.family == family }
 
     fun byId(id: String?): SpeechModel = all.firstOrNull { it.id == id } ?: PARAKEET_V3
 
