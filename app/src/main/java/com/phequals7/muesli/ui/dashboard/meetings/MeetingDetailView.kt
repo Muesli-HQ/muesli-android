@@ -1342,7 +1342,8 @@ private fun LiveCaptureCard(
                 MuesliInlineWaveform(
                     mode = if (isLiveRecording) MuesliWaveformMode.Level else MuesliWaveformMode.Waiting,
                     color = tint,
-                    level = if (isLiveRecording) MeetingRecordingController.inputLevel else null,
+                    level = null,
+                    levelProvider = { if (isLiveRecording) MeetingRecordingController.inputLevel else null },
                     barCount = 34,
                     modifier = Modifier
                         .fillMaxWidth()

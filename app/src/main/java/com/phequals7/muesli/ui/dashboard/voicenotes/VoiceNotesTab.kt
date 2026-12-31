@@ -122,7 +122,9 @@ import com.phequals7.muesli.ui.components.ModelReadinessBanner
 import com.phequals7.muesli.ui.components.muesliPressable
 import com.phequals7.muesli.ui.components.rememberSelectedSpeechModel
 import com.phequals7.muesli.voicenotes.VoiceNoteAudioManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -173,7 +175,6 @@ fun VoiceNotesTab(
 
     val isRecording = captureState is VoiceNoteAudioManager.CaptureState.Recording
     val isTranscribing = captureState is VoiceNoteAudioManager.CaptureState.Transcribing
-    val inputLevel = (captureState as? VoiceNoteAudioManager.CaptureState.Recording)?.inputLevel ?: 0f
     val elapsedSeconds = when (val state = captureState) {
         is VoiceNoteAudioManager.CaptureState.Recording -> state.elapsedSeconds
         is VoiceNoteAudioManager.CaptureState.Transcribing -> state.elapsedSeconds
@@ -467,7 +468,8 @@ fun VoiceNotesTab(
                                     MuesliInlineWaveform(
                                         mode = if (isTranscribing) MuesliWaveformMode.Waiting else MuesliWaveformMode.Level,
                                         color = if (isTranscribing) colors.transcribing else colors.brandBlue,
-                                        level = if (isTranscribing) null else inputLevel,
+                                        level = null,
+                                        levelProvider = { if (isTranscribing) null else VoiceNoteAudioManager.inputLevel.value },
                                         barCount = 36,
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -776,7 +778,9 @@ private fun ReadyModelCapsule(
     val selectedModel = remember(selectedModelId) { SpeechModels.byId(selectedModelId) }
 
     LaunchedEffect(expanded, selectedModelId, isSelectedModelReady) {
-        downloadedModels = SpeechModels.all.filter { ModelManager(context, it).isDownloaded() }
+        downloadedModels = withContext(Dispatchers.IO) {
+            SpeechModels.all.filter { ModelManager(context, it).isDownloaded() }
+        }
     }
 
     Box {
@@ -790,7 +794,6 @@ private fun ReadyModelCapsule(
                 .background(colors.accent.copy(alpha = 0.10f), CircleShape)
                 .border(1.dp, colors.accent.copy(alpha = 0.28f), CircleShape)
                 .clickable {
-                    downloadedModels = SpeechModels.all.filter { ModelManager(context, it).isDownloaded() }
                     expanded = true
                 }
                 .padding(horizontal = 10.dp)

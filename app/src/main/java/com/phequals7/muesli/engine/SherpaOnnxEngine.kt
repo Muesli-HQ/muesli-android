@@ -23,6 +23,7 @@ import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModelKind
 import com.phequals7.muesli.model.SpeechModels
+import com.phequals7.muesli.ui.components.MuesliAudioLevel
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -479,7 +480,7 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
 
     private fun startOfflineCapture() {
         val record = createAndStartAudioRecord()
-        val chunk = FloatArray(SAMPLE_RATE / 10) // 100 ms reads
+        val chunk = FloatArray(SAMPLE_RATE / 25) // 40 ms reads (25 Hz)
         var lastPartialAt = System.currentTimeMillis()
 
         while (recording.get()) {
@@ -500,7 +501,7 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
 
     private fun startStreamingCapture(recognizer: OnlineRecognizer) {
         val record = createAndStartAudioRecord()
-        val chunk = FloatArray(SAMPLE_RATE / 10) // 100 ms reads
+        val chunk = FloatArray(SAMPLE_RATE / 25) // 40 ms reads (25 Hz)
 
         while (recording.get()) {
             val read = record.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING)
@@ -564,15 +565,13 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
         activeOnlineRecognizer = null
     }
 
-    /** RMS of the latest capture chunk mapped to a 0..1 waveform level. */
+    /** RMS of the latest capture chunk mapped via [MuesliAudioLevel.fromRms] to a 0..1 waveform level. */
     private fun publishLevel(chunk: FloatArray, read: Int) {
         val listener = amplitudeListener ?: return
         var sum = 0.0
         for (i in 0 until read) sum += chunk[i] * chunk[i]
         val rms = kotlin.math.sqrt(sum / read).toFloat()
-        // Map -45 dB .. -10 dB RMS to 0..1 (typical speech near the mic)
-        val db = 20f * kotlin.math.log10(rms + 1e-8f)
-        listener(((db + 45f) / 35f).coerceIn(0f, 1f))
+        listener(MuesliAudioLevel.fromRms(rms))
     }
 
     /** Re-decodes the audio captured so far to emulate a live partial result. */
