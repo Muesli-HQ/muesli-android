@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.phequals7.muesli.MainActivity
 import com.phequals7.muesli.R
+import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -92,6 +93,9 @@ class ModelDownloadService : Service() {
                         updatedAtMs = System.currentTimeMillis(),
                     )
                 )
+                if (model.id == SpeechModels.selected(appContext).id) {
+                    SherpaRecognizerHolder.prewarmAsync(appContext)
+                }
                 return
             }
             if (activeJobs.containsKey(model.id) || _states.value[model.id]?.phase?.isActive == true) {
@@ -196,6 +200,9 @@ class ModelDownloadService : Service() {
                             updatedAtMs = System.currentTimeMillis(),
                         )
                     )
+                    if (model.id == SpeechModels.selected(appContext).id) {
+                        SherpaRecognizerHolder.prewarmAsync(appContext)
+                    }
                 } catch (_: CancellationException) {
                     updateState(
                         DownloadState(

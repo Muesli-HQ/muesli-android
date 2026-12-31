@@ -184,6 +184,9 @@ object VoiceNoteAudioManager {
             startedAtMs = startedAtMs,
         )
 
+        // Warm the recognizer asynchronously so recording starts immediately.
+        SherpaRecognizerHolder.prewarmAsync(appContext)
+
         elapsedJob?.cancel()
         elapsedJob = managerScope.launch {
             while (recordingFlag.get() || _captureState.value is CaptureState.Recording) {
@@ -220,10 +223,6 @@ object VoiceNoteAudioManager {
         var bytesWritten = 0L
 
         try {
-            // Warm the recognizer before opening the mic so stop feels snappy.
-            runCatching { SherpaRecognizerHolder.get(appContext) }
-                .onFailure { Log.w(TAG, "Recognizer prewarm failed: ${it.message}") }
-
             if (!recordingFlag.get() || discardedFlag.get()) return
 
             val minBuffer = AudioRecord.getMinBufferSize(
