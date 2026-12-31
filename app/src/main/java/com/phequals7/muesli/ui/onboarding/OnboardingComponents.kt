@@ -53,7 +53,7 @@ enum class OnboardingUseCase(
     EVERYTHING("everything", "Everything", "The full Muesli experience", Icons.Default.GridView),
     ;
 
-    val showsKeyboardStep: Boolean get() = this != MEETINGS
+    val showsKeyboardStep: Boolean get() = this == KEYBOARD || this == EVERYTHING
     val showsTestStep: Boolean get() = this != MEETINGS
     val showsSummaryStep: Boolean get() = this == MEETINGS || this == EVERYTHING
 
@@ -69,8 +69,8 @@ enum class OnboardingStep(
 ) {
     PROFILE("Profile", "Tell Muesli how you plan to use it."),
     MICROPHONE("Microphone", "Allow local audio capture."),
-    KEYBOARD("Keyboard", "Enable voice typing in any app."),
     MODEL("Speech Model", "Download local transcription."),
+    KEYBOARD("Keyboard", "Enable voice typing in any app."),
     TEST("Try It", "Confirm voice notes work on this device."),
     SUMMARY("AI Summaries", "Connect meeting summary providers."),
     ;
@@ -79,8 +79,8 @@ enum class OnboardingStep(
         fun forUseCase(useCase: OnboardingUseCase): List<OnboardingStep> = buildList {
             add(PROFILE)
             add(MICROPHONE)
-            if (useCase.showsKeyboardStep) add(KEYBOARD)
             add(MODEL)
+            if (useCase.showsKeyboardStep) add(KEYBOARD)
             if (useCase.showsTestStep) add(TEST)
             if (useCase.showsSummaryStep) add(SUMMARY)
         }

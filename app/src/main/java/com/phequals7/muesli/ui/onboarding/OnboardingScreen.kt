@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.DictationResult
 import com.phequals7.muesli.engine.SherpaOnnxEngine
+import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import com.phequals7.muesli.model.ModelDownloadService
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModel
@@ -50,6 +51,7 @@ import com.phequals7.muesli.ui.components.MuesliWaveformMode
 import com.phequals7.muesli.utils.CustomWordMatcher
 import com.phequals7.muesli.utils.FillerWordFilter
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -134,7 +136,7 @@ private class OnboardingModelDownloadController(
 
 /**
  * Multi-step onboarding mirroring muesli-ios OnboardingView.swift (no sync step):
- * Profile → Microphone → Keyboard → Speech Model → Try It → AI Summaries,
+ * Profile → Microphone → Speech Model → Keyboard → Try It → AI Summaries,
  * tailored by the selected use case.
  */
 @Composable
@@ -159,6 +161,12 @@ fun OnboardingScreen(
     val isModelExtracting = selectedPhase === ModelDownloadService.DownloadPhase.Extracting
     val modelError = (selectedPhase as? ModelDownloadService.DownloadPhase.Failed)?.message
 
+    LaunchedEffect(isModelDownloaded, modelController.selectedModel.id) {
+        if (isModelDownloaded) {
+            SherpaRecognizerHolder.prewarmAsync(context.applicationContext)
+        }
+    }
+
     var useCase by remember { mutableStateOf(OnboardingUseCase.EVERYTHING) }
     val steps = remember(useCase) { OnboardingStep.forUseCase(useCase) }
     var stepIndex by remember { mutableIntStateOf(0) }
@@ -176,6 +184,8 @@ fun OnboardingScreen(
         )
     }
     var keyboardEnabled by remember { mutableStateOf(isMuesliKeyboardEnabled(context)) }
+    var testCompleted by remember { mutableStateOf(false) }
+    var testActive by remember { mutableStateOf(false) }
     var summarySignInInProgress by remember { mutableStateOf(false) }
     var summaryActionHandler by remember { mutableStateOf<(() -> Unit)?>(null) }
     var summaryPrimaryLabel by remember { mutableStateOf("Finish without summaries") }
@@ -206,7 +216,11 @@ fun OnboardingScreen(
 
     val footerPrimaryLabel: String = when (step) {
         OnboardingStep.MODEL -> if (isModelDownloading && !isModelDownloaded) "Continue in Background" else "Continue"
-        OnboardingStep.TEST -> "Looks good"
+        OnboardingStep.TEST -> when {
+            !testCompleted -> "Skip Test"
+            safeIndex == steps.lastIndex -> "Finish"
+            else -> "Looks good"
+        }
         OnboardingStep.SUMMARY -> summaryPrimaryLabel
         else -> "Continue"
     }
@@ -216,14 +230,14 @@ fun OnboardingScreen(
         OnboardingStep.MICROPHONE -> micGranted
         OnboardingStep.KEYBOARD -> keyboardEnabled
         OnboardingStep.MODEL -> isModelDownloaded || isModelDownloading
-        OnboardingStep.TEST -> true
+        OnboardingStep.TEST -> !testActive
         OnboardingStep.SUMMARY -> !summarySignInInProgress
     }
 
     val footerSkipLabel: String? = when (step) {
         OnboardingStep.KEYBOARD -> if (!keyboardEnabled) "Skip for now" else null
         OnboardingStep.MODEL -> if (!isModelDownloaded && !isModelDownloading) "Skip for now" else null
-        OnboardingStep.TEST -> "Skip"
+        OnboardingStep.TEST -> null
         else -> null
     }
 
@@ -286,6 +300,9 @@ fun OnboardingScreen(
                     OnboardingStep.KEYBOARD -> KeyboardStep(
                         enabled = keyboardEnabled,
                         onEnabledChange = { keyboardEnabled = it },
+                        isModelDownloaded = isModelDownloaded,
+                        isModelDownloading = isModelDownloading,
+                        modelShortName = modelController.selectedModel.shortName,
                     )
                     OnboardingStep.MODEL -> ModelStep(
                         controller = modelController,
@@ -304,6 +321,10 @@ fun OnboardingScreen(
                         isExtracting = isModelExtracting,
                         progress = modelProgress,
                         error = modelError,
+                        onTestStateChange = { active, completed ->
+                            testActive = active
+                            testCompleted = completed
+                        },
                     )
                     OnboardingStep.SUMMARY -> SummaryStep(
                         store = store,
@@ -448,6 +469,9 @@ private fun MicrophoneStep(
 private fun KeyboardStep(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
+    isModelDownloaded: Boolean,
+    isModelDownloading: Boolean,
+    modelShortName: String,
 ) {
     val context = LocalContext.current
     val colors = MuesliTheme.colors
@@ -504,7 +528,11 @@ private fun KeyboardStep(
             Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4)) {
                 Text("Try the keyboard", style = MuesliTypography.headline, color = colors.textPrimary)
                 Text(
-                    "Tap below, switch to Muesli Keyboard with the globe or keyboard-picker button, and try a quick dictation.",
+                    when {
+                        isModelDownloaded -> "Tap below, switch to Muesli Keyboard with the globe or keyboard-picker button, and try a quick dictation."
+                        isModelDownloading -> "You can enable Muesli Keyboard now — $modelShortName is finishing in the background so dictation will work as soon as it's ready."
+                        else -> "Enable Muesli Keyboard now, then download $modelShortName in Settings → Models to dictate."
+                    },
                     style = MuesliTypography.caption,
                     color = colors.textSecondary,
                 )
@@ -641,30 +669,39 @@ private fun TestDictationStep(
     isExtracting: Boolean,
     progress: ModelManager.DownloadProgress?,
     error: String?,
+    onTestStateChange: (active: Boolean, completed: Boolean) -> Unit,
 ) {
     val context = LocalContext.current
     val colors = MuesliTheme.colors
     val scope = rememberCoroutineScope()
     val engine = remember { SherpaOnnxEngine(context.applicationContext) }
+    val liveLevelFlow = remember { MutableStateFlow(0f) }
 
     var recording by remember { mutableStateOf(false) }
     var transcribing by remember { mutableStateOf(false) }
-    var level by remember { mutableFloatStateOf(0f) }
     var transcript by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
 
+    LaunchedEffect(recording, transcribing, transcript) {
+        onTestStateChange(recording || transcribing, transcript.isNotBlank())
+    }
+
     DisposableEffect(Unit) {
-        onDispose { engine.cancel() }
+        onDispose {
+            engine.cancel()
+            liveLevelFlow.value = 0f
+            onTestStateChange(false, false)
+        }
     }
 
     OnboardingStepBody(
         title = "Try It",
         subtitle = if (isDownloaded) {
-            "Say something — watch it become text, entirely on this phone."
+            "Try saying: \"testing this one out\""
         } else {
             "Your speech model is still preparing in the background. You can skip this test for now."
         },
-        hasSkipButton = true,
+        hasSkipButton = false,
     ) {
         OnboardingCard {
             if (!isDownloaded) {
@@ -719,7 +756,8 @@ private fun TestDictationStep(
                     MuesliInlineWaveform(
                         mode = if (transcribing) MuesliWaveformMode.Waiting else MuesliWaveformMode.Level,
                         color = if (transcribing) colors.transcribing else colors.brandBlue,
-                        level = if (recording) level else 0f,
+                        level = null,
+                        levelProvider = { if (recording) liveLevelFlow.value else null },
                         barCount = 32,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -736,15 +774,17 @@ private fun TestDictationStep(
                         if (recording) {
                             recording = false
                             transcribing = true
+                            liveLevelFlow.value = 0f
                             engine.stopListening()
                         } else {
                             transcript = ""
                             errorText = null
-                            engine.setAmplitudeListener { level = it }
+                            engine.setAmplitudeListener { liveLevelFlow.value = it }
                             engine.startListening(
                                 onPartialResult = { },
                                 onFinalResult = { text ->
                                     transcribing = false
+                                    liveLevelFlow.value = 0f
                                     if (text.isBlank()) {
                                         errorText = "No speech detected — try again."
                                     } else {
@@ -767,7 +807,9 @@ private fun TestDictationStep(
                                     }
                                 },
                                 onError = { err ->
+                                    recording = false
                                     transcribing = false
+                                    liveLevelFlow.value = 0f
                                     errorText = err
                                 },
                             )
@@ -794,6 +836,26 @@ private fun TestDictationStep(
                         },
                         color = if (recording) Color.White else colors.onAccent,
                     )
+                }
+                if (recording) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        TextButton(
+                            onClick = {
+                                engine.cancel()
+                                recording = false
+                                liveLevelFlow.value = 0f
+                            },
+                        ) {
+                            Text(
+                                "Discard",
+                                style = MuesliTypography.captionMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
+                    }
                 }
             }
         }
