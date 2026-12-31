@@ -14,8 +14,8 @@ android {
         applicationId = "com.phequals7.muesli"
         minSdk = 24
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0-alpha"
+        versionCode = 5
+        versionName = "0.4.1-alpha"
     }
 
     buildTypes {

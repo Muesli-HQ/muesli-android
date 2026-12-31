@@ -13,7 +13,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="MIT License" /></a>
   <a href="https://github.com/Muesli-HQ/muesli-android/actions/workflows/ci.yml"><img src="https://github.com/Muesli-HQ/muesli-android/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/platform-Android%207.0%2B-lightgrey?logo=android" alt="Android 7.0+" />
-  <a href="https://github.com/Muesli-HQ/muesli-android/releases"><img src="https://img.shields.io/badge/status-0.4.0--alpha-orange" alt="0.4.0-alpha" /></a>
+  <a href="https://github.com/Muesli-HQ/muesli-android/releases"><img src="https://img.shields.io/badge/status-0.4.1--alpha-orange" alt="0.4.1-alpha" /></a>
 </p>
 
 ---
@@ -30,7 +30,7 @@ The Android app shares its design language, transcription model family, and prod
 - **Dictation keyboard (IME)** for voice typing into any text field in any app, with a live waveform, press-and-hold key repeat, and a globe key to switch back to QWERTY keyboards.
 - **Meeting recorder** for offline conversations: foreground recording with chunked on-device transcription, retained audio, note templates, and searchable history.
 
-The current release is **v0.4.0-alpha**. Install a sideloadable APK from [GitHub Releases](https://github.com/Muesli-HQ/muesli-android/releases), or build from source. Play Store distribution is not set up yet. Alpha APKs support arm64 devices running Android 7.0+ and are signed with the debug key.
+The current release is **v0.4.1-alpha**. Install a sideloadable APK from [GitHub Releases](https://github.com/Muesli-HQ/muesli-android/releases), or build from source. Play Store distribution is not set up yet. Alpha APKs support arm64 devices running Android 7.0+ and are signed with the debug key.
 
 ---
 
@@ -63,7 +63,7 @@ The current release is **v0.4.0-alpha**. Install a sideloadable APK from [GitHub
 2. On an arm64 Android 7.0+ phone, allow installation from the app used to open the APK, then install it.
 3. Complete onboarding, grant microphone access, and download a speech model. **Parakeet 110M** is the recommended English-only option, especially on low-end phones; choose **Parakeet v3 600M** for multilingual transcription on faster hardware.
 
-The v0.4.0-alpha APK is about 84 MiB (88 MB); speech models download separately. Allow additional free space for model extraction and retained meeting audio. Alpha APKs use the debug signing key and are intended for testing.
+The v0.4.1-alpha APK is about 84 MiB (88 MB); speech models download separately. Allow additional free space for model extraction and retained meeting audio. Alpha APKs use the debug signing key and are intended for testing.
 
 ### Build from source
 
@@ -188,7 +188,7 @@ The meeting pipeline is:
 
 ## Repository Status
 
-Muesli for Android is alpha software. Four prereleases are available: v0.1.0-alpha, v0.2.0-alpha, v0.3.0-alpha, and v0.4.0-alpha. Development and device testing have used a Samsung Galaxy S20 FE and a low-end POCO C71. The 110M model is recommended for low-end hardware; the larger 600M model can be too demanding on those devices.
+Muesli for Android is alpha software. Five prereleases are available: v0.1.0-alpha, v0.2.0-alpha, v0.3.0-alpha, v0.4.0-alpha, and v0.4.1-alpha. Development and device testing have used a Samsung Galaxy S20 FE and a low-end POCO C71. The 110M model is recommended for low-end hardware; the larger 600M model can be too demanding on those devices.
 
 The repository includes 29 unit tests covering text processing, model configuration, speaker labeling, archive extraction, download/resume behavior, and voice-note stats, plus a v1 → v4 database migration instrumentation test. CI builds a release APK and runs both unit and instrumented tests.
 
