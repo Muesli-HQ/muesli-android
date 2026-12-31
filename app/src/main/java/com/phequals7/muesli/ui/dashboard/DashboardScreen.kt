@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
@@ -40,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
@@ -420,6 +422,9 @@ fun DashboardScreen(
             )
         }
 
+        BackHandler(enabled = isDrawerOpen) { isDrawerOpen = false }
+        BackHandler(enabled = showGlobalSearch) { showGlobalSearch = false }
+
         if (showAudioImportSheet) {
             AudioImportSheet(
                 store = store,
@@ -641,9 +646,15 @@ private fun MuesliFloatingTabBar(
 
     BoxWithConstraints(
         modifier = modifier
+            .shadow(
+                elevation = 10.dp,
+                shape = containerShape,
+                ambientColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = Color.Black.copy(alpha = 0.35f),
+            )
             .clip(containerShape)
-            .background(colors.backgroundRaised.copy(alpha = 0.88f), containerShape)
-            .border(0.5.dp, colors.surfaceBorder, containerShape)
+            .background(colors.backgroundRaised.copy(alpha = 0.97f), containerShape)
+            .border(0.75.dp, colors.surfaceBorder, containerShape)
             .padding(MuesliNavigation.containerPadding),
     ) {
         val count = pinnedTabs.size.coerceAtLeast(1)
