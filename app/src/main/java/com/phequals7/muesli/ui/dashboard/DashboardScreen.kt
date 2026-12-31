@@ -71,6 +71,8 @@ import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.muesliPressable
 import com.phequals7.muesli.audio.AudioImportDestination
 import com.phequals7.muesli.data.entity.RecordingSession
+import com.phequals7.muesli.engine.SherpaRecognizerHolder
+import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.ui.`import`.AudioImportSheet
 import com.phequals7.muesli.ui.dashboard.meetings.MeetingsTab
 import com.phequals7.muesli.ui.dashboard.settings.SettingsTab
@@ -80,9 +82,11 @@ import com.phequals7.muesli.ui.notepad.LongVoiceNoteScreen
 import com.phequals7.muesli.ui.notepad.NotepadScreen
 import com.phequals7.muesli.ui.search.GlobalSearchScreen
 import com.phequals7.muesli.voicenotes.VoiceNoteAudioManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.UUID
 
 enum class DashboardTab(
@@ -164,6 +168,16 @@ fun DashboardScreen(
 
     val scope = rememberCoroutineScope()
     var activeRecordingBrief by remember { mutableStateOf<ActiveRecordingBrief?>(null) }
+
+    LaunchedEffect(Unit) {
+        val appContext = context.applicationContext
+        val downloaded = withContext(Dispatchers.IO) {
+            ModelManager(appContext).isDownloaded()
+        }
+        if (downloaded) {
+            SherpaRecognizerHolder.prewarmAsync(appContext)
+        }
+    }
 
     // Collect captureState without triggering root recompositions on every audio level update.
     // Also auto-promote active Quick Note recordings into LongVoiceNoteScreen once past threshold.

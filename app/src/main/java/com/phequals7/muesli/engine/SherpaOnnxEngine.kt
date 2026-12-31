@@ -83,20 +83,30 @@ object SherpaRecognizerHolder {
      * prewarmModelIfNeeded(reason: "launch_screen") parity). Idempotent.
      */
     fun prewarmAsync(context: Context) {
-        if (warmState != WarmState.IDLE) return
-        warmState = WarmState.WARMING
+        synchronized(this) {
+            if (warmState != WarmState.IDLE && warmState != WarmState.FAILED) return
+            warmState = WarmState.WARMING
+        }
+        val appContext = context.applicationContext
         prewarmExecutor.execute {
             try {
-                val appContext = context.applicationContext
-                if (SpeechModels.selected(appContext).supportsRealtimeStreaming) {
+                val selected = SpeechModels.selected(appContext)
+                if (!ModelManager(appContext, selected).isDownloaded()) {
+                    synchronized(this) { warmState = WarmState.IDLE }
+                    return@execute
+                }
+                if (selected.supportsRealtimeStreaming) {
                     getOnline(appContext)
                 } else {
                     get(appContext)
                 }
-                warmState = WarmState.READY
             } catch (t: Throwable) {
-                Log.w(TAG, "Prewarm failed: ${t.message}")
-                warmState = WarmState.FAILED
+                runCatching { Log.w(TAG, "Prewarm failed: ${t.message}") }
+                synchronized(this) {
+                    if (warmState == WarmState.WARMING) {
+                        warmState = WarmState.FAILED
+                    }
+                }
             }
         }
     }
@@ -110,7 +120,7 @@ object SherpaRecognizerHolder {
     @Synchronized
     fun reset(): Boolean {
         if (isCaptureActive) {
-            Log.w(TAG, "Ignoring reset() while capture is active")
+            runCatching { Log.w(TAG, "Ignoring reset() while capture is active") }
             return false
         }
         releaseAllLocked()
@@ -134,7 +144,10 @@ object SherpaRecognizerHolder {
         }
 
         offlineRecognizer?.let {
-            if (loadedModelId == models.model.id) return it
+            if (loadedModelId == models.model.id) {
+                warmState = WarmState.READY
+                return it
+            }
             check(!isCaptureActive) { "Cannot switch speech model while capture is active" }
             releaseAllLocked()
         }
@@ -196,6 +209,7 @@ object SherpaRecognizerHolder {
         Log.i(TAG, "Offline model loaded in ${System.currentTimeMillis() - start} ms")
         offlineRecognizer = created
         loadedModelId = model.id
+        warmState = WarmState.READY
         return created
     }
 
@@ -207,7 +221,10 @@ object SherpaRecognizerHolder {
         }
 
         onlineRecognizer?.let {
-            if (loadedModelId == models.model.id) return it
+            if (loadedModelId == models.model.id) {
+                warmState = WarmState.READY
+                return it
+            }
             check(!isCaptureActive) { "Cannot switch speech model while capture is active" }
             releaseAllLocked()
         }
@@ -243,6 +260,7 @@ object SherpaRecognizerHolder {
         Log.i(TAG, "Streaming model loaded in ${System.currentTimeMillis() - start} ms")
         onlineRecognizer = created
         loadedModelId = model.id
+        warmState = WarmState.READY
         return created
     }
 }
@@ -271,6 +289,8 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val recording = AtomicBoolean(false)
     private val cancelled = AtomicBoolean(false)
+    private val stopRequested = AtomicBoolean(false)
+    private val stopEnqueued = AtomicBoolean(false)
     private val captureRegistered = AtomicBoolean(false)
 
     /** Prevents partial re-decode backlog: on slow chips a full re-decode of
@@ -335,6 +355,8 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
         onFinal = onFinalResult
         onErr = onError
         cancelled.set(false)
+        stopRequested.set(false)
+        stopEnqueued.set(false)
         synchronized(lock) { chunks.clear() }
         synchronized(streamLock) {
             committedSegments.clear()
@@ -351,14 +373,14 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
         markCaptureStarted()
 
         executor.execute {
-            if (cancelled.get()) {
+            if (cancelled.get() || stopRequested.get()) {
                 markCaptureEnded()
                 return@execute
             }
             try {
                 if (usingStreamingModel) {
                     val online = SherpaRecognizerHolder.getOnline(context)
-                    if (cancelled.get()) {
+                    if (cancelled.get() || stopRequested.get()) {
                         markCaptureEnded()
                         return@execute
                     }
@@ -369,9 +391,9 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
                     }
                     startStreamingCapture(online)
                 } else {
-                    // Warm the recognizer before opening the mic so no audio is missed.
-                    SherpaRecognizerHolder.get(context)
-                    if (cancelled.get()) {
+                    // Warm the recognizer asynchronously so the mic activates immediately.
+                    SherpaRecognizerHolder.prewarmAsync(context)
+                    if (cancelled.get() || stopRequested.get()) {
                         markCaptureEnded()
                         return@execute
                     }
@@ -387,17 +409,13 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
     }
 
     override fun stopListening() {
-        if (!recording.compareAndSet(true, false)) {
-            // If stopListening() arrives before capture loop started, release guard cleanly.
-            if (!cancelled.get()) return
-            markCaptureEnded()
-            return
-        }
+        stopRequested.set(true)
+        if (!stopEnqueued.compareAndSet(false, true)) return
+        val wasRecording = recording.compareAndSet(true, false)
+        if (!wasRecording && !captureRegistered.get()) return
         executor.execute {
             try {
-                audioRecord?.stop()
-                audioRecord?.release()
-                audioRecord = null
+                releaseAudioRecord()
                 routeManager.stopBluetoothSco(activeMicPref)
 
                 if (cancelled.get()) {
@@ -429,13 +447,9 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
 
     override fun cancel() {
         cancelled.set(true)
+        stopRequested.set(true)
         recording.set(false)
-        try {
-            audioRecord?.stop()
-        } catch (_: Throwable) {
-        }
-        audioRecord?.release()
-        audioRecord = null
+        releaseAudioRecord()
         routeManager.stopBluetoothSco(activeMicPref)
         synchronized(lock) { chunks.clear() }
         synchronized(streamLock) {
@@ -444,6 +458,22 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
         }
         releaseOnlineStream()
         markCaptureEnded()
+    }
+
+    private fun releaseAudioRecord() {
+        val record = synchronized(lock) {
+            val current = audioRecord
+            audioRecord = null
+            current
+        } ?: return
+        try {
+            record.stop()
+        } catch (_: Throwable) {
+        }
+        try {
+            record.release()
+        } catch (_: Throwable) {
+        }
     }
 
     @SuppressLint("MissingPermission") // RECORD_AUDIO is granted before entry points reach here
@@ -472,18 +502,25 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
         check(record.state == AudioRecord.STATE_INITIALIZED) { "AudioRecord failed to initialize" }
         routeManager.resolveDevice(pref)?.let { record.setPreferredDevice(it) }
 
-        audioRecord = record
+        synchronized(lock) { audioRecord = record }
         record.startRecording()
         recording.set(true)
         return record
     }
 
     private fun startOfflineCapture() {
+        if (stopRequested.get() || cancelled.get()) return
         val record = createAndStartAudioRecord()
+        if (stopRequested.get() || cancelled.get()) {
+            recording.set(false)
+            releaseAudioRecord()
+            routeManager.stopBluetoothSco(activeMicPref)
+            return
+        }
         val chunk = FloatArray(SAMPLE_RATE / 25) // 40 ms reads (25 Hz)
         var lastPartialAt = System.currentTimeMillis()
 
-        while (recording.get()) {
+        while (recording.get() && !stopRequested.get() && !cancelled.get()) {
             val read = record.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING)
             if (read <= 0) continue
             synchronized(lock) {
@@ -492,7 +529,9 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
             publishLevel(chunk, read)
 
             val now = System.currentTimeMillis()
-            if (now - lastPartialAt >= PARTIAL_INTERVAL_MS) {
+            if (now - lastPartialAt >= PARTIAL_INTERVAL_MS &&
+                SherpaRecognizerHolder.warmState == SherpaRecognizerHolder.WarmState.READY
+            ) {
                 lastPartialAt = now
                 schedulePartial()
             }
@@ -500,10 +539,17 @@ class SherpaOnnxEngine(private val context: Context) : TranscriptionEngine {
     }
 
     private fun startStreamingCapture(recognizer: OnlineRecognizer) {
+        if (stopRequested.get() || cancelled.get()) return
         val record = createAndStartAudioRecord()
+        if (stopRequested.get() || cancelled.get()) {
+            recording.set(false)
+            releaseAudioRecord()
+            routeManager.stopBluetoothSco(activeMicPref)
+            return
+        }
         val chunk = FloatArray(SAMPLE_RATE / 25) // 40 ms reads (25 Hz)
 
-        while (recording.get()) {
+        while (recording.get() && !stopRequested.get() && !cancelled.get()) {
             val read = record.read(chunk, 0, chunk.size, AudioRecord.READ_BLOCKING)
             if (read <= 0) continue
             val samples = if (read == chunk.size) chunk.copyOf() else chunk.copyOf(read)
