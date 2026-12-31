@@ -1708,7 +1708,23 @@ private fun ContentSectionCard(
                     }
                 }
 
-                if (selectedTab != MeetingContentTab.NOTES && transcript.diarizationState == "failed") {
+                if (selectedTab != MeetingContentTab.NOTES && transcript.diarizationState == "running") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
+                    ) {
+                        CircularProgressIndicator(
+                            color = colors.accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = "Labeling speakers in background…",
+                            style = MuesliTypography.caption,
+                            color = colors.textTertiary,
+                        )
+                    }
+                } else if (selectedTab != MeetingContentTab.NOTES && transcript.diarizationState == "failed") {
                     Text(
                         text = "Speaker labeling was unavailable for this meeting.",
                         style = MuesliTypography.caption,

@@ -533,11 +533,7 @@ object RecoveryManager {
         chunks: List<SpeakerLabeler.TimedText>,
     ): Pair<String, String> {
         return try {
-            val pcm = CheckpointingAudioWriter.readWavToFloatArray(wavFile)
-            if (pcm.size < SAMPLE_RATE) {
-                return "" to "notStarted"
-            }
-            val segments = SpeakerDiarizer(appContext).diarize(pcm)
+            val segments = SpeakerDiarizer(appContext).diarizeWavFile(wavFile)
             if (segments.isEmpty()) {
                 return "" to "failed"
             }

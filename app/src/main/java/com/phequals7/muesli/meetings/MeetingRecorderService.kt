@@ -13,6 +13,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
@@ -69,9 +70,11 @@ class MeetingRecorderService : Service() {
         private const val CHANNEL_ID = "meeting_recording"
         private const val NOTIFICATION_ID = 42
 
-        // Survives stopSelf() so post-stop AI summaries can finish persisting
-        // to both Transcript and RecordingSession.
+        // Survives stopSelf()/onDestroy() so Room persistence, diarization, and
+        // post-stop AI summaries complete reliably even after teardown.
+        private val finalizeScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         private val summaryScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1000L // 4 hours safety cap
     }
 
     /** A finished audio chunk ready for decode, with its position in the recording. */
@@ -90,6 +93,7 @@ class MeetingRecorderService : Service() {
     private var startedAtMs: Long = 0
 
     private var audioRecord: AudioRecord? = null
+    private var wakeLock: PowerManager.WakeLock? = null
     private var activeMicPref = AudioInputRouteManager.MicPreference.AUTO
     private var captureThread: Thread? = null
     @Volatile
@@ -196,10 +200,11 @@ class MeetingRecorderService : Service() {
 
         // Set activeSessionId before inserting the "recording" DB row so
         // RecoveryManager cannot mistake a freshly-started session as orphaned.
+        acquireWakeLock()
         startForegroundWithNotification(title)
         MeetingRecordingController.onCaptureStarted(id, title)
 
-        serviceScope.launch {
+        finalizeScope.launch {
             store.insertRecordingSession(
                 RecordingSession(
                     id = id,
@@ -219,7 +224,7 @@ class MeetingRecorderService : Service() {
         }
 
         try {
-            // Warm the recognizer before opening the mic.
+            // Warm the recognizer in parallel with capture startup.
             decodeExecutor.execute {
                 try {
                     SherpaRecognizerHolder.get(applicationContext)
@@ -227,9 +232,11 @@ class MeetingRecorderService : Service() {
                     Log.e(TAG, "Recognizer warm-up failed", t)
                 }
             }
-            startCaptureThread()
+            // Flip capturing true BEFORE launching captureThread so the loop never exits early.
             capturing.set(true)
+            startCaptureThread()
         } catch (t: Throwable) {
+            capturing.set(false)
             Log.e(TAG, "Failed to start capture", t)
             audioWriter?.discardFailedStart()
             audioWriter = null
@@ -240,15 +247,47 @@ class MeetingRecorderService : Service() {
         }
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "Foreground service timeout reached (fgsType=$fgsType); finalizing meeting cleanly")
+        if (capturing.get()) {
+            stopRecording(discard = false)
+        } else {
+            MeetingRecordingController.onFinished()
+            finalizeScope.launch {
+                runCatching { RecoveryManager.scanAndMarkInterrupted(applicationContext) }
+            }
+            teardown()
+        }
+    }
+
     private fun stopRecording(discard: Boolean) {
-        if (!capturing.compareAndSet(true, false)) return
+        if (!capturing.compareAndSet(true, false)) {
+            Log.w(TAG, "stopRecording called while not capturing; clearing state and scanning recovery")
+            MeetingRecordingController.onFinished()
+            finalizeScope.launch {
+                runCatching { RecoveryManager.scanAndMarkInterrupted(applicationContext) }
+            }
+            teardown()
+            return
+        }
         MeetingRecordingController.onFinalizing()
+
+        // Immediately unblock AudioRecord.read(READ_BLOCKING) before joining captureThread.
+        try {
+            audioRecord?.stop()
+        } catch (_: Throwable) {
+        }
 
         decodeExecutor.execute {
             try {
-                captureThread?.join(2_000)
+                captureThread?.join(3_000)
             } catch (_: InterruptedException) {
             }
+            try {
+                audioRecord?.release()
+            } catch (_: Throwable) {
+            }
+            audioRecord = null
             AudioInputRouteManager(applicationContext).stopBluetoothSco(activeMicPref)
 
             if (!discard) {
@@ -286,10 +325,12 @@ class MeetingRecorderService : Service() {
             val id = sessionId
             val cpDir = checkpointDir
             val retainAudio = store.retainMeetingAudio
-            val plainText = synchronized(transcriptParts) {
-                transcriptParts.joinToString("\n\n") { it.text }.trim()
-            }
+            val chunksSnapshot = synchronized(transcriptParts) { transcriptParts.toList() }
+            val plainText = chunksSnapshot.joinToString("\n\n") { it.text }.trim()
             val endedAt = System.currentTimeMillis()
+            val appContext = applicationContext
+            val persistStore = SharedStore(appContext)
+            val speakersEnabled = persistStore.speakerLabelsEnabled
 
             var finalWavFile = if (discard) null else (writeResult?.continuousAudioFile ?: continuousWavFile)
             if (!discard && id != null) {
@@ -314,91 +355,122 @@ class MeetingRecorderService : Service() {
             }
 
             val hasUsableWav = finalWavFile != null && CheckpointingAudioWriter.hasRecoverableAudio(finalWavFile)
-            val diarization = if (!discard && store.speakerLabelsEnabled && hasUsableWav && plainText.isNotBlank()) {
-                try {
-                    diarizeAndLabel(finalWavFile)
-                } catch (t: Throwable) {
-                    Log.w(TAG, "Diarization failed, keeping unlabeled transcript: ${t.message}")
-                    DiarizationOutcome("", "failed")
-                }
-            } else {
-                DiarizationOutcome("", "notStarted")
-            }
-
-            // Audio retention is user-controlled; the temp WAV written for
-            // diarization is removed when retention is off.
-            if (!discard && !retainAudio) {
-                finalWavFile?.delete()
-            }
             val retainedWavName = if (retainAudio && hasUsableWav) finalWavFile.name else null
+            val willDiarize = !discard && speakersEnabled && hasUsableWav && plainText.isNotBlank()
             releaseVad()
 
-            serviceScope.launch {
-                if (id != null) {
-                    val existing = store.getRecordingSessionById(id)
-                    if (existing != null) {
-                        if (discard) {
-                            finalWavFile?.delete()
-                            cpDir?.let { if (it.exists()) it.deleteRecursively() }
-                            store.updateRecordingSession(
-                                existing.copy(
-                                    phase = "cancelled",
-                                    endedAt = endedAt,
-                                    audioFileName = null,
-                                    keepsAudioRecording = false,
-                                    checkpointDir = null,
+            // Persist the meeting, audio reference, and plain transcript FIRST on
+            // finalizeScope (survives service teardown) BEFORE running slow diarization.
+            finalizeScope.launch {
+                var savedTranscript: Transcript? = null
+                try {
+                    if (id != null) {
+                        val existing = persistStore.getRecordingSessionById(id)
+                        if (existing != null) {
+                            if (discard) {
+                                finalWavFile?.delete()
+                                cpDir?.let { if (it.exists()) it.deleteRecursively() }
+                                persistStore.updateRecordingSession(
+                                    existing.copy(
+                                        phase = "cancelled",
+                                        endedAt = endedAt,
+                                        audioFileName = null,
+                                        keepsAudioRecording = false,
+                                        checkpointDir = null,
+                                        updatedAt = endedAt,
+                                    )
+                                )
+                            } else {
+                                val transcript = Transcript(
+                                    sessionID = id,
+                                    text = plainText,
+                                    engineIdentifier = existing.engineIdentifier
+                                        ?: SpeechModels.selected(appContext).id,
+                                    speakerTranscript = "",
+                                    diarizationState = if (willDiarize) "running" else "notStarted",
                                     updatedAt = endedAt,
                                 )
-                            )
-                        } else {
-                            val transcript = Transcript(
-                                sessionID = id,
-                                text = plainText,
-                                engineIdentifier = existing.engineIdentifier
-                                    ?: SpeechModels.selected(applicationContext).id,
-                                speakerTranscript = diarization.speakerTranscript,
-                                diarizationState = diarization.state,
-                                updatedAt = endedAt,
-                            )
-                            store.insertTranscript(transcript)
-                            store.updateRecordingSession(
-                                existing.copy(
-                                    phase = "completed",
-                                    endedAt = endedAt,
-                                    audioFileName = retainedWavName,
-                                    keepsAudioRecording = retainedWavName != null,
-                                    transcriptID = transcript.id,
-                                    checkpointDir = null,
-                                    updatedAt = endedAt,
+                                persistStore.insertTranscript(transcript)
+                                savedTranscript = transcript
+                                persistStore.updateRecordingSession(
+                                    existing.copy(
+                                        phase = "completed",
+                                        endedAt = endedAt,
+                                        audioFileName = retainedWavName,
+                                        keepsAudioRecording = retainedWavName != null,
+                                        transcriptID = transcript.id,
+                                        checkpointDir = null,
+                                        updatedAt = endedAt,
+                                    )
                                 )
-                            )
-                            // Remove checkpoints only after final WAV and Transcript are persisted.
+                                // Remove checkpoints only after final WAV and Transcript are persisted.
+                                cpDir?.let { if (it.exists()) it.deleteRecursively() }
+                            }
+                        } else if (discard) {
                             cpDir?.let { if (it.exists()) it.deleteRecursively() }
-                            maybeRunSummary(
-                                sessionId = id,
-                                transcriptId = transcript.id,
-                                plainText = plainText,
-                                speakerTranscript = diarization.speakerTranscript,
-                            )
                         }
-                    } else if (discard) {
-                        cpDir?.let { if (it.exists()) it.deleteRecursively() }
                     }
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Failed persisting finalized meeting $id", t)
                 }
+
+                // Mark meeting finished immediately so UI displays the audio & raw transcript
+                // while optional speaker diarization runs in the background.
                 MeetingRecordingController.onFinished()
+
+                var finalSpeakerTranscript = ""
+                if (!discard && savedTranscript != null && id != null) {
+                    if (willDiarize) {
+                        updateNotificationText("Labeling speakers…")
+                        val wavForDiarization = finalWavFile!!
+                        val diarization = try {
+                            diarizeAndLabel(wavForDiarization, chunksSnapshot)
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Diarization failed, keeping unlabeled transcript: ${t.message}")
+                            DiarizationOutcome("", "failed")
+                        } finally {
+                            if (!retainAudio) {
+                                wavForDiarization.delete()
+                            }
+                        }
+                        finalSpeakerTranscript = diarization.speakerTranscript
+                        runCatching {
+                            val latest = persistStore.getTranscriptForSession(id) ?: savedTranscript
+                            persistStore.updateTranscript(
+                                latest.copy(
+                                    speakerTranscript = diarization.speakerTranscript,
+                                    diarizationState = diarization.state,
+                                    updatedAt = System.currentTimeMillis(),
+                                )
+                            )
+                        }.onFailure { t ->
+                            Log.w(TAG, "Failed updating diarized transcript for $id: ${t.message}")
+                        }
+                    } else if (!retainAudio) {
+                        finalWavFile?.delete()
+                    }
+
+                    maybeRunSummary(
+                        sessionId = id,
+                        transcriptId = savedTranscript.id,
+                        plainText = plainText,
+                        speakerTranscript = finalSpeakerTranscript,
+                    )
+                }
+
                 teardown()
             }
         }
     }
 
-    /** Runs diarization on the recorded WAV and renders a speaker-grouped
-     * transcript separately from the plain raw transcript text. */
-    private fun diarizeAndLabel(wav: File): DiarizationOutcome {
-        val pcm = CheckpointingAudioWriter.readWavToFloatArray(wav)
-        if (pcm.size < SAMPLE_RATE) return DiarizationOutcome("", "notStarted")
-        val segments = SpeakerDiarizer(applicationContext).diarize(pcm)
+    /** Runs memory-bounded diarization on the recorded WAV and renders a
+     * speaker-grouped transcript separately from the plain raw transcript text. */
+    private fun diarizeAndLabel(
+        wav: File,
+        chunks: List<SpeakerLabeler.TimedText>,
+    ): DiarizationOutcome {
+        val segments = SpeakerDiarizer(applicationContext).diarizeWavFile(wav)
         if (segments.isEmpty()) return DiarizationOutcome("", "failed")
-        val chunks = synchronized(transcriptParts) { transcriptParts.toList() }
         val labeled = SpeakerLabeler.render(chunks, segments)
         return if (labeled.isBlank()) {
             DiarizationOutcome("", "failed")
@@ -551,12 +623,57 @@ class MeetingRecorderService : Service() {
     }
 
     private fun teardown() {
+        releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
+    private fun acquireWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) return
+            val pm = getSystemService(PowerManager::class.java) ?: return
+            wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "muesli:meeting_recording").apply {
+                setReferenceCounted(false)
+                acquire(WAKE_LOCK_TIMEOUT_MS)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to acquire wake lock: ${t.message}")
+        }
+    }
+
+    private fun releaseWakeLock() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Throwable) {
+        }
+        wakeLock = null
+    }
+
+    private fun updateNotificationText(statusText: String) {
+        try {
+            val openApp = PendingIntent.getActivity(
+                this, 0,
+                Intent(this, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle(statusText)
+                .setContentText(sessionTitle.ifEmpty { "Muesli" })
+                .setContentIntent(openApp)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setProgress(0, 0, true)
+                .build()
+            getSystemService(NotificationManager::class.java)?.notify(NOTIFICATION_ID, notification)
+        } catch (_: Throwable) {
+        }
+    }
+
     override fun onDestroy() {
         capturing.set(false)
+        releaseWakeLock()
         try {
             audioRecord?.stop()
         } catch (_: Throwable) {

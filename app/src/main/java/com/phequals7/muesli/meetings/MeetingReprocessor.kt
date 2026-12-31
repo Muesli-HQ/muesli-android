@@ -48,8 +48,6 @@ object MeetingReprocessor {
     private const val CHUNK_SECONDS = 30
     private const val STREAM_FRAME_SAMPLES = 1_600 // 100 ms at 16 kHz
     private const val READ_BUFFER_BYTES = 16 * 1024
-    // Cap whole-array diarization at 30 minutes (~115 MB float) to prevent OOM on low-heap devices.
-    private const val MAX_DIARIZATION_SECONDS = 30 * 60
 
     private val DEFAULT_DATE_TITLE_REGEX = Regex(
         """^meeting\s+[a-z]{3,4}\.?\s+\d{1,2},?\s+\d{1,2}:\d{2}(?:\s*[ap]m)?$""",
@@ -369,33 +367,22 @@ object MeetingReprocessor {
                 var speakerTranscript = ""
                 var diarizationState = "notStarted"
                 if (store.speakerLabelsEnabled) {
-                    val totalDurationSec = wavInfo.totalFrames.toDouble() / wavInfo.sampleRate.toDouble()
-                    if (totalDurationSec > MAX_DIARIZATION_SECONDS) {
-                        Log.w(TAG, "Skipping diarization for ${totalDurationSec.toInt()}s file (exceeds memory cap)")
-                        diarizationState = "failed"
-                    } else {
-                        try {
-                            val pcm = readWavSamplesStreaming(wavFile, wavInfo)
-                            if (pcm.size >= TARGET_SAMPLE_RATE) {
-                                val segments = SpeakerDiarizer(appContext).diarize(pcm)
-                                val rendered = if (segments.isNotEmpty()) {
-                                    SpeakerLabeler.render(timedChunks, segments)
-                                } else {
-                                    ""
-                                }
-                                if (rendered.isNotBlank()) {
-                                    speakerTranscript = rendered
-                                    diarizationState = "completed"
-                                } else {
-                                    diarizationState = "failed"
-                                }
-                            } else {
-                                diarizationState = "failed"
-                            }
-                        } catch (t: Throwable) {
-                            Log.w(TAG, "Diarization failed during re-transcribe: ${t.message}")
+                    try {
+                        val segments = SpeakerDiarizer(appContext).diarizeWavFile(wavFile)
+                        val rendered = if (segments.isNotEmpty()) {
+                            SpeakerLabeler.render(timedChunks, segments)
+                        } else {
+                            ""
+                        }
+                        if (rendered.isNotBlank()) {
+                            speakerTranscript = rendered
+                            diarizationState = "completed"
+                        } else {
                             diarizationState = "failed"
                         }
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Diarization failed during re-transcribe: ${t.message}")
+                        diarizationState = "failed"
                     }
                 }
 
