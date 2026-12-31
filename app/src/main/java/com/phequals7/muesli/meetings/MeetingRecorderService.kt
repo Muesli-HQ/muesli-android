@@ -27,6 +27,7 @@ import com.phequals7.muesli.data.entity.Transcript
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
+import com.phequals7.muesli.ui.components.MuesliAudioLevel
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -109,6 +110,8 @@ class MeetingRecorderService : Service() {
     private var vad: Vad? = null
     private val finishedChunks = LinkedBlockingQueue<TimedChunk>()
     private val transcriptParts = mutableListOf<SpeakerLabeler.TimedText>()
+    private var lastTranscriptPartCount = -1
+    private var lastTranscriptJoined = ""
     private val decodeBusy = AtomicBoolean(false)
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -159,6 +162,8 @@ class MeetingRecorderService : Service() {
         checkpointDir = cpDir
         writerFinalized = false
         transcriptParts.clear()
+        lastTranscriptPartCount = -1
+        lastTranscriptJoined = ""
         synchronized(lock) {
             currentChunkParts.clear()
             currentChunkSize = 0
@@ -625,7 +630,7 @@ class MeetingRecorderService : Service() {
         record.startRecording()
 
         captureThread = Thread {
-            val chunk = FloatArray(SAMPLE_RATE / 10) // 100 ms
+            val chunk = FloatArray(SAMPLE_RATE / 25) // 40 ms (25 Hz)
             var lastPartialAt = System.currentTimeMillis()
 
             while (capturing.get()) {
@@ -678,11 +683,18 @@ class MeetingRecorderService : Service() {
                     lastPartialAt = now
                     schedulePartial()
                 }
+                val transcriptJoined = synchronized(transcriptParts) {
+                    if (transcriptParts.size != lastTranscriptPartCount) {
+                        lastTranscriptPartCount = transcriptParts.size
+                        lastTranscriptJoined = transcriptParts.joinToString("\n\n") { it.text }
+                    }
+                    lastTranscriptJoined
+                }
                 MeetingRecordingController.onProgress(
                     elapsedSec,
                     lastLevel,
                     lastPartial,
-                    synchronized(transcriptParts) { transcriptParts.joinToString("\n\n") { it.text } }
+                    transcriptJoined,
                 )
             }
         }.also { it.start() }
@@ -723,8 +735,7 @@ class MeetingRecorderService : Service() {
         var sum = 0.0
         for (i in 0 until read) sum += chunk[i] * chunk[i]
         val rms = kotlin.math.sqrt(sum / read).toFloat()
-        val db = 20f * kotlin.math.log10(rms + 1e-8f)
-        lastLevel = ((db + 45f) / 35f).coerceIn(0f, 1f)
+        lastLevel = MuesliAudioLevel.fromRms(rms)
     }
 
     // ── transcription ────────────────────────────────────────────────────

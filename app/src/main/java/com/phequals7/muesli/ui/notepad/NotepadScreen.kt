@@ -156,10 +156,6 @@ fun NotepadScreen(
         (captureState as VoiceNoteAudioManager.CaptureState.Transcribing).sessionId == activeBurstSessionId
     val isRetryingFailure = failedBurstSessionId != null && failedBurstSessionId in retranscribingIds
     val isTranscribing = isBurstTranscribing || isRetryingFailure
-    val recordingLevel = (captureState as? VoiceNoteAudioManager.CaptureState.Recording)
-        ?.takeIf { it.sessionId == activeBurstSessionId }
-        ?.inputLevel
-        ?: 0f
 
     val hasAudio = session?.audioFileName != null || failedBurstSessionId != null
     val hasFailure = burstErrorMessage != null || session?.phase == "failed"
@@ -839,7 +835,7 @@ fun NotepadScreen(
                 when {
                     isBurstRecording -> {
                         NotepadActiveVoicePill(
-                            level = recordingLevel,
+                            levelProvider = { if (isBurstRecording) VoiceNoteAudioManager.inputLevel.value else null },
                             onDiscard = ::discardDictationBurst,
                             onStop = ::stopDictationBurst,
                         )
@@ -1009,7 +1005,7 @@ private fun NotepadMicButton(
 
 @Composable
 private fun NotepadActiveVoicePill(
-    level: Float,
+    levelProvider: () -> Float?,
     onDiscard: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -1052,7 +1048,8 @@ private fun NotepadActiveVoicePill(
         MuesliInlineWaveform(
             mode = MuesliWaveformMode.Level,
             color = colors.onAccent,
-            level = level,
+            level = null,
+            levelProvider = levelProvider,
             isActive = true,
             barCount = 24,
             spacing = 2.dp,

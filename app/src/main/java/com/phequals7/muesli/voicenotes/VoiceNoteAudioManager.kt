@@ -14,6 +14,7 @@ import com.phequals7.muesli.data.entity.Transcript
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
+import com.phequals7.muesli.ui.components.MuesliAudioLevel
 import com.phequals7.muesli.utils.CustomWordMatcher
 import com.phequals7.muesli.utils.FillerWordFilter
 import kotlinx.coroutines.CancellationException
@@ -39,7 +40,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.log10
 import kotlin.math.min
 import kotlin.math.sqrt
 
@@ -97,6 +97,9 @@ object VoiceNoteAudioManager {
 
     private val _captureState = MutableStateFlow<CaptureState>(CaptureState.Idle)
     val captureState: StateFlow<CaptureState> = _captureState.asStateFlow()
+
+    private val _inputLevel = MutableStateFlow(0f)
+    val inputLevel: StateFlow<Float> = _inputLevel.asStateFlow()
 
     private val _retranscribingIds = MutableStateFlow<Set<String>>(emptySet())
     val retranscribingIds: StateFlow<Set<String>> = _retranscribingIds.asStateFlow()
@@ -187,7 +190,9 @@ object VoiceNoteAudioManager {
                 val current = _captureState.value
                 if (current is CaptureState.Recording && current.sessionId == sessionId) {
                     val elapsed = ((System.currentTimeMillis() - startedAtMs) / 1000L).toInt()
-                    _captureState.value = current.copy(elapsedSeconds = elapsed)
+                    if (elapsed != current.elapsedSeconds) {
+                        _captureState.value = current.copy(elapsedSeconds = elapsed)
+                    }
                 }
                 delay(250L)
             }
@@ -253,7 +258,7 @@ object VoiceNoteAudioManager {
 
             record.startRecording()
 
-            val floatChunk = FloatArray(SAMPLE_RATE / 10) // 100 ms
+            val floatChunk = FloatArray(SAMPLE_RATE / 25) // 40 ms (25 Hz)
             val pcmBytes = ByteArray(floatChunk.size * 2)
             var lastHeaderPatchAt = System.currentTimeMillis()
 
@@ -268,10 +273,13 @@ object VoiceNoteAudioManager {
                 activeSamplesWritten = bytesWritten / 2L
 
                 val level = computeRmsLevel(floatChunk, read)
+                _inputLevel.value = level
                 val current = _captureState.value
                 if (current is CaptureState.Recording && current.sessionId == sessionId) {
                     val elapsed = ((System.currentTimeMillis() - current.startedAtMs) / 1000L).toInt()
-                    _captureState.value = current.copy(elapsedSeconds = elapsed, inputLevel = level)
+                    if (elapsed != current.elapsedSeconds) {
+                        _captureState.value = current.copy(elapsedSeconds = elapsed, inputLevel = level)
+                    }
                 }
 
                 val now = System.currentTimeMillis()
@@ -362,6 +370,7 @@ object VoiceNoteAudioManager {
         elapsedJob?.cancel()
         recordingFlag.set(false)
         decodeCancelledFlag.set(false)
+        _inputLevel.value = 0f
 
         _captureState.value = CaptureState.Transcribing(
             sessionId = sessionId,
@@ -848,6 +857,7 @@ object VoiceNoteAudioManager {
         activeEndedAtMs = 0L
         activeWavFile = null
         activeSamplesWritten = 0L
+        _inputLevel.value = 0f
     }
 
     private fun decodeWavFile(
@@ -1107,7 +1117,7 @@ object VoiceNoteAudioManager {
         }
     }
 
-    /** RMS of [chunk] mapped from -45 dB .. -10 dB to 0..1 (matches SherpaOnnxEngine). */
+    /** RMS of [chunk] mapped via [MuesliAudioLevel.fromRms] to 0..1. */
     internal fun computeRmsLevel(chunk: FloatArray, read: Int): Float {
         if (read <= 0 || chunk.isEmpty()) return 0f
         val count = min(read, chunk.size)
@@ -1117,8 +1127,7 @@ object VoiceNoteAudioManager {
             sum += s * s
         }
         val rms = sqrt(sum / count).toFloat()
-        val db = 20f * log10(rms + 1e-8f)
-        return ((db + 45f) / 35f).coerceIn(0f, 1f)
+        return MuesliAudioLevel.fromRms(rms)
     }
 
     /** Pure state transition used by [deleteAudio] to clear audio metadata while keeping transcript. */

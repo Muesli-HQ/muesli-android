@@ -382,7 +382,8 @@ fun LongVoiceNoteScreen(
                     MuesliInlineWaveform(
                         mode = MuesliWaveformMode.Level,
                         color = colors.accent,
-                        level = activeLevel,
+                        level = null,
+                        levelProvider = { if (isActivelyRecording) VoiceNoteAudioManager.inputLevel.value else null },
                         isActive = true,
                         barCount = 44,
                         modifier = Modifier
