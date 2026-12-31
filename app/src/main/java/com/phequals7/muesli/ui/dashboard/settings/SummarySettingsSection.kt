@@ -824,7 +824,7 @@ private fun ChatGptDeviceCodeDialog(
                             modifier = Modifier.size(16.dp),
                         )
                         Text(
-                            "Waiting for approval…",
+                            "Waiting for approval… Return to Muesli after signing in.",
                             style = MuesliTypography.caption,
                             color = colors.textSecondary,
                         )
