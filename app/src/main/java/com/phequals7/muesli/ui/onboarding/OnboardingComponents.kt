@@ -47,7 +47,6 @@ enum class OnboardingUseCase(
     val icon: ImageVector,
 ) {
     VOICE_NOTES("voice_notes", "Voice Notes", "Dictate and keep searchable notes", Icons.Default.Mic),
-    COPY("copy", "Transcribe & Copy", "Speech straight to your clipboard", Icons.Default.ContentCopy),
     KEYBOARD("keyboard", "Keyboard", "Voice typing in any app", Icons.Default.Keyboard),
     MEETINGS("meetings", "Meetings", "Record and summarize meetings", Icons.Default.Groups),
     EVERYTHING("everything", "Everything", "The full Muesli experience", Icons.Default.GridView),

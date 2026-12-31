@@ -35,15 +35,34 @@ class OnboardingStepOrderTest {
     }
 
     @Test
-    fun voiceNotesAndCopySkipKeyboardAndSummary() {
-        val expected = listOf(
-            OnboardingStep.PROFILE,
-            OnboardingStep.MICROPHONE,
-            OnboardingStep.MODEL,
-            OnboardingStep.TEST,
+    fun useCaseEntriesContainFourTiles() {
+        assertEquals(
+            listOf(
+                OnboardingUseCase.VOICE_NOTES,
+                OnboardingUseCase.KEYBOARD,
+                OnboardingUseCase.MEETINGS,
+                OnboardingUseCase.EVERYTHING,
+            ),
+            OnboardingUseCase.entries,
         )
-        assertEquals(expected, OnboardingStep.forUseCase(OnboardingUseCase.VOICE_NOTES))
-        assertEquals(expected, OnboardingStep.forUseCase(OnboardingUseCase.COPY))
+    }
+
+    @Test
+    fun legacyCopyIdFallsBackToEverything() {
+        assertEquals(OnboardingUseCase.EVERYTHING, OnboardingUseCase.fromId("copy"))
+    }
+
+    @Test
+    fun voiceNotesSkipsKeyboardAndSummary() {
+        assertEquals(
+            listOf(
+                OnboardingStep.PROFILE,
+                OnboardingStep.MICROPHONE,
+                OnboardingStep.MODEL,
+                OnboardingStep.TEST,
+            ),
+            OnboardingStep.forUseCase(OnboardingUseCase.VOICE_NOTES),
+        )
     }
 
     @Test
