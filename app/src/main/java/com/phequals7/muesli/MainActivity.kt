@@ -4,11 +4,13 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
@@ -68,9 +70,19 @@ class MainActivity : ComponentActivity() {
 
     setContent {
       MuesliTheme {
+        val isDark = AppearanceController.appearanceMode == "dark" ||
+          (AppearanceController.appearanceMode != "light" && isSystemInDarkTheme())
+        LaunchedEffect(isDark) {
+          val barStyle = if (isDark) {
+            SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+          } else {
+            SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+          }
+          enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+        }
         Surface(
           modifier = Modifier.fillMaxSize(),
-          color = MaterialTheme.colorScheme.background
+          color = MuesliTheme.colors.backgroundBase
         ) {
           val context = this@MainActivity
           val appStore = remember { SharedStore(context) }

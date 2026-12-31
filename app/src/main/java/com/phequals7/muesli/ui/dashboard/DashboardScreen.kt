@@ -559,7 +559,7 @@ private fun CompactHeader(
         modifier = Modifier
             .fillMaxWidth()
             .background(colors.backgroundBase)
-            .padding(horizontal = MuesliSpacing.s20, vertical = MuesliSpacing.s8),
+            .padding(start = MuesliSpacing.s20, end = MuesliSpacing.s20, top = MuesliSpacing.s16, bottom = MuesliSpacing.s8),
     ) {
         Row(
             modifier = Modifier
