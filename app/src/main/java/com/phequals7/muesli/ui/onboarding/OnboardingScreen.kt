@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.DictationResult
 import com.phequals7.muesli.engine.SherpaOnnxEngine
+import com.phequals7.muesli.model.ModelDownloadService
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModel
 import com.phequals7.muesli.model.SpeechModels
@@ -48,106 +49,85 @@ import com.phequals7.muesli.ui.components.MuesliPrimaryButton
 import com.phequals7.muesli.ui.components.MuesliWaveformMode
 import com.phequals7.muesli.utils.CustomWordMatcher
 import com.phequals7.muesli.utils.FillerWordFilter
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Holds model download state at OnboardingScreen scope so leaving the Speech Model
- * step ("Continue in Background") never cancels the active download.
+ * Coordinates model selection and delegates all downloads to [ModelDownloadService]
+ * so leaving the Speech Model step ("Continue in Background") or finishing onboarding
+ * never cancels an active download.
  */
 @Stable
 private class OnboardingModelDownloadController(
     private val context: Context,
     private val store: SharedStore,
-    private val scope: CoroutineScope,
 ) {
-    var selectedModel by mutableStateOf(
-        if (store.selectedModelId.isBlank() &&
-            SpeechModels.all.none { ModelManager(context, it).isDownloaded() }
-        ) {
-            SpeechModels.PARAKEET_110M
-        } else {
-            SpeechModels.byId(store.selectedModelId)
-        },
-    )
+    private val initialModel: SpeechModel = SpeechModels.selected(context).also { model ->
+        if (store.selectedModelId.isBlank()) {
+            store.selectedModelId = model.id
+        }
+    }
+
+    var selectedModel by mutableStateOf(initialModel)
         private set
 
     var manager by mutableStateOf(ModelManager(context, selectedModel))
         private set
 
-    var downloaded by mutableStateOf(manager.isDownloaded())
+    var userCancelledModelId by mutableStateOf<String?>(null)
         private set
 
-    var downloading by mutableStateOf(false)
-        private set
-
-    var progress by mutableStateOf<ModelManager.DownloadProgress?>(null)
-        private set
-
-    var error by mutableStateOf<String?>(null)
-        private set
-
-    private var downloadJob: Job? = null
-
-    fun selectModel(model: SpeechModel) {
+    fun selectModel(
+        model: SpeechModel,
+        downloadStates: Map<String, ModelDownloadService.DownloadState>,
+    ) {
         if (model.id == selectedModel.id) return
-        downloadJob?.cancel()
-        downloadJob = null
-        downloading = false
-        progress = null
-        error = null
+        val previousModelId = selectedModel.id
+        if (downloadStates[previousModelId]?.phase?.isActive == true ||
+            ModelDownloadService.isDownloading(previousModelId)
+        ) {
+            ModelDownloadService.cancel(context, previousModelId)
+        }
 
+        userCancelledModelId = null
         selectedModel = model
         store.selectedModelId = model.id
         manager = ModelManager(context, model)
-        downloaded = manager.isDownloaded()
     }
 
     fun startDownload() {
-        if (downloading || downloaded) return
-        error = null
-        downloading = true
-        val activeManager = manager
-        val activeModelId = selectedModel.id
-        downloadJob = scope.launch {
-            try {
-                activeManager.download { p ->
-                    if (selectedModel.id == activeModelId) {
-                        progress = p
-                    }
-                }
-                if (selectedModel.id == activeModelId) {
-                    downloaded = true
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (t: Throwable) {
-                if (selectedModel.id == activeModelId) {
-                    error = "Download failed: ${t.message}"
-                }
-            } finally {
-                if (selectedModel.id == activeModelId) {
-                    downloading = false
-                }
-            }
-        }
+        userCancelledModelId = null
+        if (manager.isDownloaded()) return
+        ModelDownloadService.start(context, selectedModel)
     }
 
     fun cancelDownload() {
-        downloadJob?.cancel()
-        downloadJob = null
-        downloading = false
-        progress = null
+        userCancelledModelId = selectedModel.id
+        ModelDownloadService.cancel(context, selectedModel.id)
     }
 
-    fun headerIndicatorState(): CompactModelIndicatorState = when {
-        downloading && progress?.extracting == true -> CompactModelIndicatorState.Extracting
-        downloading -> CompactModelIndicatorState.Downloading(progress?.fraction ?: 0f)
+    fun autoStartIfNeeded(downloadState: ModelDownloadService.DownloadState?) {
+        val phase = (downloadState ?: ModelDownloadService.states.value[selectedModel.id])?.phase
+        val isDownloaded = manager.isDownloaded() || phase === ModelDownloadService.DownloadPhase.Completed
+        val isDownloading = phase?.isActive == true
+        val isFailed = phase is ModelDownloadService.DownloadPhase.Failed
+        val isUserCancelled = userCancelledModelId == selectedModel.id
+        if (!isDownloaded && !isDownloading && !isFailed && !isUserCancelled) {
+            ModelDownloadService.start(context, selectedModel)
+        }
+    }
+
+    fun headerIndicatorState(
+        isDownloaded: Boolean,
+        isDownloading: Boolean,
+        isExtracting: Boolean,
+        progress: ModelManager.DownloadProgress?,
+        error: String?,
+    ): CompactModelIndicatorState = when {
+        isExtracting -> CompactModelIndicatorState.Extracting
+        isDownloading -> CompactModelIndicatorState.Downloading(progress?.fraction ?: 0f)
         error != null -> CompactModelIndicatorState.Failed
-        downloaded -> CompactModelIndicatorState.Ready
+        isDownloaded -> CompactModelIndicatorState.Ready
         else -> CompactModelIndicatorState.Hidden
     }
 }
@@ -164,11 +144,20 @@ fun OnboardingScreen(
 ) {
     val context = LocalContext.current
     val store = remember { SharedStore(context) }
-    val appScope = rememberCoroutineScope()
     val reduceMotion = rememberReduceMotion()
     val modelController = remember {
-        OnboardingModelDownloadController(context.applicationContext, store, appScope)
+        OnboardingModelDownloadController(context.applicationContext, store)
     }
+    val downloadStates by ModelDownloadService.states.collectAsState()
+    val selectedDownloadState = downloadStates[modelController.selectedModel.id]
+    val selectedPhase = selectedDownloadState?.phase
+    val isModelDownloaded = remember(modelController.selectedModel.id, selectedPhase) {
+        modelController.manager.isDownloaded() || selectedPhase === ModelDownloadService.DownloadPhase.Completed
+    }
+    val isModelDownloading = selectedPhase?.isActive == true
+    val modelProgress = selectedDownloadState?.progress
+    val isModelExtracting = selectedPhase === ModelDownloadService.DownloadPhase.Extracting
+    val modelError = (selectedPhase as? ModelDownloadService.DownloadPhase.Failed)?.message
 
     var useCase by remember { mutableStateOf(OnboardingUseCase.EVERYTHING) }
     val steps = remember(useCase) { OnboardingStep.forUseCase(useCase) }
@@ -192,6 +181,7 @@ fun OnboardingScreen(
     var summaryPrimaryLabel by remember { mutableStateOf("Finish without summaries") }
 
     fun finish() {
+        store.selectedModelId = modelController.selectedModel.id
         store.userProfileName = profileName.trim()
         store.onboardingUseCase = useCase.id
         store.isOnboardingCompleted = true
@@ -215,7 +205,7 @@ fun OnboardingScreen(
     }
 
     val footerPrimaryLabel: String = when (step) {
-        OnboardingStep.MODEL -> if (modelController.downloading && !modelController.downloaded) "Continue in Background" else "Continue"
+        OnboardingStep.MODEL -> if (isModelDownloading && !isModelDownloaded) "Continue in Background" else "Continue"
         OnboardingStep.TEST -> "Looks good"
         OnboardingStep.SUMMARY -> summaryPrimaryLabel
         else -> "Continue"
@@ -225,14 +215,14 @@ fun OnboardingScreen(
         OnboardingStep.PROFILE -> profileName.isNotBlank()
         OnboardingStep.MICROPHONE -> micGranted
         OnboardingStep.KEYBOARD -> keyboardEnabled
-        OnboardingStep.MODEL -> modelController.downloaded || modelController.downloading
+        OnboardingStep.MODEL -> isModelDownloaded || isModelDownloading
         OnboardingStep.TEST -> true
         OnboardingStep.SUMMARY -> !summarySignInInProgress
     }
 
     val footerSkipLabel: String? = when (step) {
         OnboardingStep.KEYBOARD -> if (!keyboardEnabled) "Skip for now" else null
-        OnboardingStep.MODEL -> if (!modelController.downloaded && !modelController.downloading) "Skip for now" else null
+        OnboardingStep.MODEL -> if (!isModelDownloaded && !isModelDownloading) "Skip for now" else null
         OnboardingStep.TEST -> "Skip"
         else -> null
     }
@@ -257,7 +247,13 @@ fun OnboardingScreen(
             step = step,
             stepIndex = safeIndex,
             stepCount = steps.size,
-            modelIndicator = modelController.headerIndicatorState(),
+            modelIndicator = modelController.headerIndicatorState(
+                isDownloaded = isModelDownloaded,
+                isDownloading = isModelDownloading,
+                isExtracting = isModelExtracting,
+                progress = modelProgress,
+                error = modelError,
+            ),
         )
 
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -291,10 +287,23 @@ fun OnboardingScreen(
                         enabled = keyboardEnabled,
                         onEnabledChange = { keyboardEnabled = it },
                     )
-                    OnboardingStep.MODEL -> ModelStep(controller = modelController)
+                    OnboardingStep.MODEL -> ModelStep(
+                        controller = modelController,
+                        downloadStates = downloadStates,
+                        isDownloaded = isModelDownloaded,
+                        isDownloading = isModelDownloading,
+                        isExtracting = isModelExtracting,
+                        progress = modelProgress,
+                        error = modelError,
+                    )
                     OnboardingStep.TEST -> TestDictationStep(
                         store = store,
                         modelController = modelController,
+                        isDownloaded = isModelDownloaded,
+                        isDownloading = isModelDownloading,
+                        isExtracting = isModelExtracting,
+                        progress = modelProgress,
+                        error = modelError,
                     )
                     OnboardingStep.SUMMARY -> SummaryStep(
                         store = store,
@@ -518,27 +527,36 @@ private fun KeyboardStep(
 // ── 4. Speech model ─────────────────────────────────────────────────────
 
 @Composable
-private fun ModelStep(controller: OnboardingModelDownloadController) {
+private fun ModelStep(
+    controller: OnboardingModelDownloadController,
+    downloadStates: Map<String, ModelDownloadService.DownloadState>,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    isExtracting: Boolean,
+    progress: ModelManager.DownloadProgress?,
+    error: String?,
+) {
     val colors = MuesliTheme.colors
     val selected = controller.selectedModel
     val manager = controller.manager
-    val downloaded = controller.downloaded
-    val downloading = controller.downloading
-    val progress = controller.progress
-    val error = controller.error
+    val downloadState = downloadStates[selected.id]
+
+    LaunchedEffect(selected.id) {
+        controller.autoStartIfNeeded(downloadState)
+    }
 
     OnboardingStepBody(
         title = "Speech Model",
         subtitle = "Pick the on-device model that transcribes your voice. Downloads once and runs completely offline.",
-        hasSkipButton = !downloaded && !downloading,
+        hasSkipButton = !isDownloaded && !isDownloading,
     ) {
         OnboardingCard {
             SpeechModels.all.forEach { model: SpeechModel ->
                 OnboardingChoiceRow(
-                    title = if (model == SpeechModels.PARAKEET_110M) "${model.displayName} · recommended" else model.displayName,
+                    title = if (model == SpeechModels.PARAKEET_110M) "${model.displayName} · Recommended" else model.displayName,
                     subtitle = "${model.capabilityLabel} · ${manager.formatBytes(model.totalSizeBytes)}",
                     selected = model.id == selected.id,
-                    onClick = { controller.selectModel(model) },
+                    onClick = { controller.selectModel(model, downloadStates) },
                 )
             }
         }
@@ -546,19 +564,19 @@ private fun ModelStep(controller: OnboardingModelDownloadController) {
         OnboardingCard {
             Text(
                 when {
-                    downloaded -> "${selected.shortName} is ready"
-                    downloading && progress?.extracting == true -> "Extracting…"
-                    downloading && progress != null ->
+                    isDownloaded -> "${selected.shortName} is ready"
+                    isExtracting -> "Extracting…"
+                    isDownloading && progress != null ->
                         "${(progress.fraction * 100).toInt()}% · ${manager.formatBytes(progress.totalBytesDone)} of ${manager.formatBytes(progress.totalBytes)}"
-                    downloading -> "Starting download…"
+                    isDownloading -> "Starting download…"
                     else -> "${selected.shortName} needs a one-time download"
                 },
                 style = MuesliTypography.headline,
-                color = if (downloaded) colors.success else colors.textPrimary,
+                color = if (isDownloaded) colors.success else colors.textPrimary,
             )
 
-            if (downloading) {
-                if (progress != null && !progress.extracting) {
+            if (isDownloading) {
+                if (progress != null && !isExtracting) {
                     LinearProgressIndicator(
                         progress = { progress.fraction.coerceIn(0f, 1f) },
                         modifier = Modifier
@@ -590,7 +608,7 @@ private fun ModelStep(controller: OnboardingModelDownloadController) {
 
             error?.let { Text(it, style = MuesliTypography.caption, color = colors.destructive) }
 
-            if (!downloaded && !downloading) {
+            if (!isDownloaded && !isDownloading) {
                 MuesliPrimaryButton(
                     onClick = { controller.startDownload() },
                     modifier = Modifier.fillMaxWidth(),
@@ -618,6 +636,11 @@ private fun ModelStep(controller: OnboardingModelDownloadController) {
 private fun TestDictationStep(
     store: SharedStore,
     modelController: OnboardingModelDownloadController,
+    isDownloaded: Boolean,
+    isDownloading: Boolean,
+    isExtracting: Boolean,
+    progress: ModelManager.DownloadProgress?,
+    error: String?,
 ) {
     val context = LocalContext.current
     val colors = MuesliTheme.colors
@@ -634,10 +657,9 @@ private fun TestDictationStep(
         onDispose { engine.cancel() }
     }
 
-    val modelReady = modelController.downloaded
     OnboardingStepBody(
         title = "Try It",
-        subtitle = if (modelReady) {
+        subtitle = if (isDownloaded) {
             "Say something — watch it become text, entirely on this phone."
         } else {
             "Your speech model is still preparing in the background. You can skip this test for now."
@@ -645,24 +667,23 @@ private fun TestDictationStep(
         hasSkipButton = true,
     ) {
         OnboardingCard {
-            if (!modelReady) {
-                val p = modelController.progress
+            if (!isDownloaded) {
                 Text(
                     when {
-                        modelController.downloading && p?.extracting == true -> "Extracting ${modelController.selectedModel.shortName}…"
-                        modelController.downloading && p != null ->
-                            "Downloading ${modelController.selectedModel.shortName} · ${(p.fraction * 100).toInt()}%"
-                        modelController.downloading -> "Preparing ${modelController.selectedModel.shortName}…"
-                        modelController.error != null -> modelController.error ?: "Download failed."
+                        isExtracting -> "Extracting ${modelController.selectedModel.shortName}…"
+                        isDownloading && progress != null ->
+                            "Downloading ${modelController.selectedModel.shortName} · ${(progress.fraction * 100).toInt()}%"
+                        isDownloading -> "Preparing ${modelController.selectedModel.shortName}…"
+                        error != null -> error
                         else -> "Download ${modelController.selectedModel.shortName} to test live dictation here."
                     },
                     style = MuesliTypography.callout,
-                    color = if (modelController.error != null) colors.destructive else colors.textSecondary,
+                    color = if (error != null) colors.destructive else colors.textSecondary,
                 )
-                if (modelController.downloading) {
-                    if (p != null && !p.extracting) {
+                if (isDownloading) {
+                    if (progress != null && !isExtracting) {
                         LinearProgressIndicator(
-                            progress = { p.fraction.coerceIn(0f, 1f) },
+                            progress = { progress.fraction.coerceIn(0f, 1f) },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(5.dp)

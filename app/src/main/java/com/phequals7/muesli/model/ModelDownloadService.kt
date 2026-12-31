@@ -18,6 +18,7 @@ import com.phequals7.muesli.MainActivity
 import com.phequals7.muesli.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -73,6 +74,7 @@ class ModelDownloadService : Service() {
         val states: StateFlow<Map<String, DownloadState>> = _states.asStateFlow()
 
         private val activeJobs = ConcurrentHashMap<String, Job>()
+        private val fallbackScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
         /** Returns true when [modelId] is queued, downloading, or extracting. */
         fun isDownloading(modelId: String): Boolean =
@@ -80,7 +82,21 @@ class ModelDownloadService : Service() {
 
         /** Starts (or brings to foreground) a background download for [model]. */
         fun start(context: Context, model: SpeechModel) {
-            if (activeJobs.containsKey(model.id)) return
+            val appContext = context.applicationContext
+            if (ModelManager(appContext, model).isDownloaded()) {
+                updateState(
+                    DownloadState(
+                        modelId = model.id,
+                        phase = DownloadPhase.Completed,
+                        progress = null,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                )
+                return
+            }
+            if (activeJobs.containsKey(model.id) || _states.value[model.id]?.phase?.isActive == true) {
+                return
+            }
             updateState(
                 DownloadState(
                     modelId = model.id,
@@ -88,24 +104,23 @@ class ModelDownloadService : Service() {
                     progress = null,
                 )
             )
-            val intent = Intent(context.applicationContext, ModelDownloadService::class.java).apply {
+            val intent = Intent(appContext, ModelDownloadService::class.java).apply {
                 action = ACTION_START
                 putExtra(EXTRA_MODEL_ID, model.id)
             }
             try {
-                ContextCompat.startForegroundService(context.applicationContext, intent)
+                ContextCompat.startForegroundService(appContext, intent)
             } catch (t: Throwable) {
-                val msg = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is ForegroundServiceStartNotAllowedException) {
-                    "Could not start download in the background. Try again from the app."
+                val reason = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && t is ForegroundServiceStartNotAllowedException) {
+                    "Foreground service start disallowed"
                 } else {
-                    "Could not start download service: ${t.message}"
+                    "Could not start download service"
                 }
-                Log.w(TAG, msg, t)
-                updateState(
-                    DownloadState(
-                        modelId = model.id,
-                        phase = DownloadPhase.Failed(msg),
-                    )
+                Log.w(TAG, "$reason; falling back to in-process download for ${model.id}", t)
+                runDownloadTask(
+                    scope = fallbackScope,
+                    appContext = appContext,
+                    model = model,
                 )
             }
         }
@@ -134,6 +149,84 @@ class ModelDownloadService : Service() {
                 val existing = current[modelId] ?: return@update current
                 if (existing.phase.isActive) current else current - modelId
             }
+        }
+
+        private fun runDownloadTask(
+            scope: CoroutineScope,
+            appContext: Context,
+            model: SpeechModel,
+            onStarted: (() -> Unit)? = null,
+            onProgressUpdate: ((ModelManager.DownloadProgress) -> Unit)? = null,
+            onFinished: (() -> Unit)? = null,
+        ): Job {
+            val manager = ModelManager(appContext, model)
+            lateinit var job: Job
+            job = scope.launch(start = CoroutineStart.LAZY) {
+                updateState(
+                    DownloadState(
+                        modelId = model.id,
+                        phase = DownloadPhase.Downloading,
+                        progress = null,
+                        updatedAtMs = System.currentTimeMillis(),
+                    )
+                )
+                onStarted?.invoke()
+                try {
+                    manager.download { progress ->
+                        val phase = if (progress.extracting) {
+                            DownloadPhase.Extracting
+                        } else {
+                            DownloadPhase.Downloading
+                        }
+                        updateState(
+                            DownloadState(
+                                modelId = model.id,
+                                phase = phase,
+                                progress = progress,
+                                updatedAtMs = System.currentTimeMillis(),
+                            )
+                        )
+                        onProgressUpdate?.invoke(progress)
+                    }
+                    updateState(
+                        DownloadState(
+                            modelId = model.id,
+                            phase = DownloadPhase.Completed,
+                            progress = null,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                } catch (_: CancellationException) {
+                    updateState(
+                        DownloadState(
+                            modelId = model.id,
+                            phase = DownloadPhase.Cancelled,
+                            progress = null,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                } catch (t: Throwable) {
+                    Log.e(TAG, "Download failed for ${model.id}", t)
+                    updateState(
+                        DownloadState(
+                            modelId = model.id,
+                            phase = DownloadPhase.Failed(t.message ?: "Download failed"),
+                            progress = null,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                } finally {
+                    activeJobs.remove(model.id, job)
+                    onFinished?.invoke()
+                }
+            }
+            val existing = activeJobs.putIfAbsent(model.id, job)
+            if (existing != null) {
+                job.cancel()
+                return existing
+            }
+            job.start()
+            return job
         }
 
         private fun updateState(state: DownloadState) {
@@ -167,6 +260,18 @@ class ModelDownloadService : Service() {
                     stopIfIdle()
                     return START_NOT_STICKY
                 }
+                if (ModelManager(applicationContext, model).isDownloaded()) {
+                    updateState(
+                        DownloadState(
+                            modelId = model.id,
+                            phase = DownloadPhase.Completed,
+                            progress = null,
+                            updatedAtMs = System.currentTimeMillis(),
+                        )
+                    )
+                    stopIfIdle()
+                    return START_NOT_STICKY
+                }
                 promoteToForeground(buildNotification(model, null, extracting = false))
                 launchDownload(model)
             }
@@ -189,66 +294,21 @@ class ModelDownloadService : Service() {
 
     private fun launchDownload(model: SpeechModel) {
         if (activeJobs.containsKey(model.id)) return
-        val manager = ModelManager(applicationContext, model)
-
-        val job = serviceScope.launch {
-            updateState(DownloadState(model.id, DownloadPhase.Downloading, progress = null))
-            notifyThrottled(model, null, extracting = false, force = true)
-            try {
-                manager.download { progress ->
-                    val phase = if (progress.extracting) {
-                        DownloadPhase.Extracting
-                    } else {
-                        DownloadPhase.Downloading
-                    }
-                    updateState(
-                        DownloadState(
-                            modelId = model.id,
-                            phase = phase,
-                            progress = progress,
-                            updatedAtMs = System.currentTimeMillis(),
-                        )
-                    )
-                    notifyThrottled(
-                        model = model,
-                        progress = progress,
-                        extracting = progress.extracting,
-                        force = progress.extracting,
-                    )
-                }
-                updateState(
-                    DownloadState(
-                        modelId = model.id,
-                        phase = DownloadPhase.Completed,
-                        progress = null,
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
+        runDownloadTask(
+            scope = serviceScope,
+            appContext = applicationContext,
+            model = model,
+            onStarted = { notifyThrottled(model, null, extracting = false, force = true) },
+            onProgressUpdate = { progress ->
+                notifyThrottled(
+                    model = model,
+                    progress = progress,
+                    extracting = progress.extracting,
+                    force = progress.extracting,
                 )
-            } catch (_: CancellationException) {
-                updateState(
-                    DownloadState(
-                        modelId = model.id,
-                        phase = DownloadPhase.Cancelled,
-                        progress = null,
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
-                )
-            } catch (t: Throwable) {
-                Log.e(TAG, "Download failed for ${model.id}", t)
-                updateState(
-                    DownloadState(
-                        modelId = model.id,
-                        phase = DownloadPhase.Failed(t.message ?: "Download failed"),
-                        progress = null,
-                        updatedAtMs = System.currentTimeMillis(),
-                    )
-                )
-            } finally {
-                activeJobs.remove(model.id)
-                refreshNotificationOrStop()
-            }
-        }
-        activeJobs[model.id] = job
+            },
+            onFinished = { refreshNotificationOrStop() },
+        )
     }
 
     private fun promoteToForeground(notification: Notification) {
@@ -352,7 +412,7 @@ class ModelDownloadService : Service() {
 
         val indeterminate = extracting || progress == null
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_muesli_logo)
+            .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(contentText)
             .setContentIntent(openAppIntent)
@@ -378,8 +438,6 @@ class ModelDownloadService : Service() {
     }
 
     override fun onDestroy() {
-        activeJobs.values.forEach { it.cancel() }
-        activeJobs.clear()
         serviceScope.cancel()
         super.onDestroy()
     }

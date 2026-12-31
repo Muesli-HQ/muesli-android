@@ -329,7 +329,7 @@ internal fun OnboardingStepBody(
                 start = MuesliSpacing.s20,
                 end = MuesliSpacing.s20,
                 top = MuesliSpacing.s20,
-                bottom = if (hasSkipButton) 144.dp else 104.dp,
+                bottom = if (hasSkipButton) 172.dp else 136.dp,
             ),
         verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16),
     ) {

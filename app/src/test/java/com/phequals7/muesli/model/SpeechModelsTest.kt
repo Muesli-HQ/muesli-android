@@ -101,4 +101,44 @@ class SpeechModelsTest {
         assertFalse(SpeechModels.PARAKEET_V3.supportsRealtimeStreaming)
         assertFalse(SpeechModels.PARAKEET_110M.supportsRealtimeStreaming)
     }
+
+    @Test
+    fun `resolveSelected keeps explicit storedId even when not downloaded`() {
+        assertEquals(
+            SpeechModels.WHISPER_SMALL_EN,
+            SpeechModels.resolveSelected(SpeechModels.WHISPER_SMALL_EN.id, emptySet()),
+        )
+        assertEquals(
+            SpeechModels.PARAKEET_V3,
+            SpeechModels.resolveSelected(SpeechModels.PARAKEET_V3.id, setOf(SpeechModels.PARAKEET_110M.id)),
+        )
+    }
+
+    @Test
+    fun `resolveSelected prefers v3 when storedId is blank and v3 is downloaded`() {
+        val downloaded = setOf(SpeechModels.PARAKEET_110M.id, SpeechModels.PARAKEET_V3.id)
+        assertEquals(SpeechModels.PARAKEET_V3, SpeechModels.resolveSelected(null, downloaded))
+        assertEquals(SpeechModels.PARAKEET_V3, SpeechModels.resolveSelected("", downloaded))
+        assertEquals(SpeechModels.PARAKEET_V3, SpeechModels.resolveSelected("   ", downloaded))
+    }
+
+    @Test
+    fun `resolveSelected prefers 110m when storedId is blank and only 110m is downloaded`() {
+        val downloaded = setOf(SpeechModels.PARAKEET_110M.id, SpeechModels.WHISPER_TINY_EN.id)
+        assertEquals(SpeechModels.PARAKEET_110M, SpeechModels.resolveSelected(null, downloaded))
+        assertEquals(SpeechModels.PARAKEET_110M, SpeechModels.resolveSelected("", downloaded))
+    }
+
+    @Test
+    fun `resolveSelected falls back to downloaded catalog model when neither parakeet is present`() {
+        val downloaded = setOf(SpeechModels.WHISPER_TINY_EN.id)
+        assertEquals(SpeechModels.WHISPER_TINY_EN, SpeechModels.resolveSelected(null, downloaded))
+        assertEquals(SpeechModels.WHISPER_TINY_EN, SpeechModels.resolveSelected("", downloaded))
+    }
+
+    @Test
+    fun `resolveSelected defaults to 110m on fresh install with nothing downloaded`() {
+        assertEquals(SpeechModels.PARAKEET_110M, SpeechModels.resolveSelected(null, emptySet()))
+        assertEquals(SpeechModels.PARAKEET_110M, SpeechModels.resolveSelected("", emptySet()))
+    }
 }

@@ -117,7 +117,7 @@ object SpeechModels {
         displayName = "Parakeet v3 600M",
         shortName = "Parakeet v3",
         capabilityLabel = "Multilingual · 25 languages",
-        detail = "Larger multilingual transducer model. Best accuracy and coverage; bigger download.",
+        detail = "Fast, reliable dictation in 25 languages.",
         kind = SpeechModelKind.NEMO_TRANSDUCER,
         files = listOf(
             ModelManager.ModelFile(
@@ -143,7 +143,7 @@ object SpeechModels {
         ),
         family = SpeechModelFamily.PARAKEET,
         languages = PARAKEET_V3_LANGUAGES,
-        license = "CC BY 4.0 · NVIDIA NeMo",
+        license = "CC BY 4.0",
         encoderFile = "encoder.int8.onnx",
         decoderFile = "decoder.int8.onnx",
         joinerFile = "joiner.int8.onnx",
@@ -161,7 +161,7 @@ object SpeechModels {
         displayName = "Parakeet 110M",
         shortName = "Parakeet 110M",
         capabilityLabel = "English only",
-        detail = "Smaller English-only CTC model. Fastest download and lightest on storage; still punctuation-aware.",
+        detail = "English dictation with the fastest setup and a small download.",
         kind = SpeechModelKind.NEMO_CTC,
         files = listOf(
             ModelManager.ModelFile(
@@ -174,7 +174,7 @@ object SpeechModels {
         requiredOutputs = listOf("tokens.txt", "model.int8.onnx"),
         family = SpeechModelFamily.PARAKEET,
         languages = listOf("English"),
-        license = "CC BY 4.0 · NVIDIA NeMo",
+        license = "CC BY 4.0",
         tokensFile = "tokens.txt",
         sherpaModelType = "nemo_ctc",
     )
@@ -205,7 +205,7 @@ object SpeechModels {
         ),
         family = SpeechModelFamily.WHISPER,
         languages = listOf("English"),
-        license = "MIT · OpenAI Whisper",
+        license = "MIT",
         encoderFile = "tiny.en-encoder.int8.onnx",
         decoderFile = "tiny.en-decoder.int8.onnx",
         tokensFile = "tiny.en-tokens.txt",
@@ -239,7 +239,7 @@ object SpeechModels {
         ),
         family = SpeechModelFamily.WHISPER,
         languages = listOf("English"),
-        license = "MIT · OpenAI Whisper",
+        license = "MIT",
         encoderFile = "small.en-encoder.int8.onnx",
         decoderFile = "small.en-decoder.int8.onnx",
         tokensFile = "small.en-tokens.txt",
@@ -273,7 +273,7 @@ object SpeechModels {
         ),
         family = SpeechModelFamily.WHISPER,
         languages = WHISPER_MULTILINGUAL_LANGUAGES,
-        license = "MIT · OpenAI Whisper",
+        license = "MIT",
         encoderFile = "turbo-encoder.int8.onnx",
         decoderFile = "turbo-decoder.int8.onnx",
         tokensFile = "turbo-tokens.txt",
@@ -290,7 +290,7 @@ object SpeechModels {
         displayName = "Streaming Zipformer 20M",
         shortName = "Zipformer 20M",
         capabilityLabel = "English realtime",
-        detail = "True word-by-word streaming English recognition as you speak, with low latency and Apache 2.0 license.",
+        detail = "Live English text as you speak, for voice notes and meetings.",
         kind = SpeechModelKind.ONLINE_TRANSDUCER,
         files = listOf(
             ModelManager.ModelFile(
@@ -308,7 +308,7 @@ object SpeechModels {
         ),
         family = SpeechModelFamily.STREAMING,
         languages = listOf("English"),
-        license = "Apache 2.0 · Icefall / k2-fsa",
+        license = "Apache 2.0",
         encoderFile = "encoder-epoch-99-avg-1.int8.onnx",
         decoderFile = "decoder-epoch-99-avg-1.onnx",
         joinerFile = "joiner-epoch-99-avg-1.int8.onnx",
@@ -325,7 +325,7 @@ object SpeechModels {
         displayName = "Streaming Zipformer Kroko",
         shortName = "Zipformer Kroko",
         capabilityLabel = "English realtime",
-        detail = "Compact streaming English model (57 MB) for instant word-by-word live captions.",
+        detail = "Compact live English text as you speak.",
         kind = SpeechModelKind.ONLINE_TRANSDUCER,
         files = listOf(
             ModelManager.ModelFile(
@@ -343,7 +343,7 @@ object SpeechModels {
         ),
         family = SpeechModelFamily.STREAMING,
         languages = listOf("English"),
-        license = "CC BY-SA · Banafo Kroko",
+        license = "CC BY-SA",
         encoderFile = "encoder.onnx",
         decoderFile = "decoder.onnx",
         joinerFile = "joiner.onnx",
@@ -352,8 +352,8 @@ object SpeechModels {
     )
 
     val all: List<SpeechModel> = listOf(
-        PARAKEET_V3,
         PARAKEET_110M,
+        PARAKEET_V3,
         WHISPER_TINY_EN,
         WHISPER_SMALL_EN,
         WHISPER_TURBO,
@@ -371,6 +371,27 @@ object SpeechModels {
 
     fun byId(id: String?): SpeechModel = all.firstOrNull { it.id == id } ?: PARAKEET_V3
 
-    fun selected(context: Context): SpeechModel =
-        byId(SharedStore(context.applicationContext).selectedModelId)
+    /**
+     * Pure selection resolver for existing and fresh installs:
+     * explicit stored selection always wins; otherwise prefer already-downloaded
+     * models (v3, then 110M, then any catalog model), falling back to 110M.
+     */
+    fun resolveSelected(storedId: String?, downloadedIds: Set<String>): SpeechModel {
+        if (!storedId.isNullOrBlank()) return byId(storedId)
+        if (PARAKEET_V3.id in downloadedIds) return PARAKEET_V3
+        if (PARAKEET_110M.id in downloadedIds) return PARAKEET_110M
+        all.firstOrNull { it.id in downloadedIds }?.let { return it }
+        return PARAKEET_110M
+    }
+
+    fun selected(context: Context): SpeechModel {
+        val appContext = context.applicationContext
+        val storedId = SharedStore(appContext).selectedModelId
+        if (storedId.isNotBlank()) return byId(storedId)
+        val downloadedIds = all
+            .filter { ModelManager(appContext, it).isDownloaded() }
+            .map { it.id }
+            .toSet()
+        return resolveSelected(storedId, downloadedIds)
+    }
 }
