@@ -2,6 +2,7 @@ package com.phequals7.muesli.ui.dashboard.settings
 
 import android.provider.Settings
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -12,8 +13,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,22 +24,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ArrowCircleDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.GraphicEq
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Memory
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
@@ -62,8 +59,10 @@ import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
@@ -85,8 +84,8 @@ import kotlinx.coroutines.delay
  * ModelCard.swift, and ModelReadinessView.swift.
  *
  * Includes segmented Dictation | Cleanup tabs, family cards (Parakeet,
- * Whisper, Streaming) with variant dropdown pickers, collapsible language
- * lists, live background download progress (speed + ETA), cancel/resume, and
+ * Whisper, Streaming) with compact variant dropdown pickers, collapsible
+ * language lists, live background download progress, cancel/resume, and
  * delete confirmation guarded against active recordings.
  */
 @Composable
@@ -99,7 +98,7 @@ fun ModelsSettingsSection(
     val downloadStates by ModelDownloadService.states.collectAsState()
 
     var selectedTab by remember { mutableStateOf(ModelsTab.DICTATION) }
-    var selectedModelId by remember { mutableStateOf(SpeechModels.byId(store.selectedModelId).id) }
+    var selectedModelId by remember { mutableStateOf(SpeechModels.selected(context).id) }
     var captureActive by remember { mutableStateOf(SherpaRecognizerHolder.isCaptureActive) }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
@@ -121,72 +120,35 @@ fun ModelsSettingsSection(
         if (selectedTab == ModelsTab.CLEANUP) {
             cleanupContent()
         } else {
-            if (captureActive) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(MuesliCorners.small))
-                        .background(colors.accentSubtle)
-                        .border(0.5.dp, colors.accent.copy(alpha = 0.28f), RoundedCornerShape(MuesliCorners.small))
-                        .padding(horizontal = MuesliSpacing.s12, vertical = MuesliSpacing.s8),
-                ) {
-                    Icon(
-                        Icons.Default.RecordVoiceOver,
-                        contentDescription = null,
-                        tint = colors.accent,
-                        modifier = Modifier.size(16.dp),
-                    )
+            Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12)) {
+                if (captureActive) {
                     Text(
-                        "Recording in progress — model switching and removal are paused until you stop.",
+                        text = "Finish the current recording or transcription before removing a model.",
                         style = MuesliTypography.caption,
-                        color = colors.textSecondary,
+                        color = colors.textTertiary,
                     )
                 }
-            }
 
-            SpeechModels.families.forEach { family ->
-                ModelFamilyCard(
-                    family = family,
-                    activeModelId = selectedModelId,
-                    downloadStates = downloadStates,
-                    captureActive = captureActive,
-                    nowMs = nowMs,
-                    onActivate = { model ->
-                        if (SherpaRecognizerHolder.canSwitchOrDeleteModel()) {
-                            selectedModelId = model.id
-                            store.selectedModelId = model.id
-                            SherpaRecognizerHolder.reset()
-                        }
-                    },
-                    onDownload = { model ->
-                        ModelDownloadService.start(context, model)
-                    },
-                    onCancelDownload = { model ->
-                        ModelDownloadService.cancel(context, model.id)
-                    },
-                )
-            }
-
-            MuesliSurfaceCard {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(MuesliSpacing.s16),
-                    verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                ) {
-                    Text(
-                        "About on-device models",
-                        style = MuesliTypography.headline,
-                        color = colors.textPrimary,
-                    )
-                    Text(
-                        "All dictation models run fully on-device via sherpa-onnx — audio never leaves this phone. " +
-                            "Streaming Zipformer emits live word-by-word captions as you speak. " +
-                            "Downloads continue in the background if you leave this screen.",
-                        style = MuesliTypography.caption,
-                        color = colors.textSecondary,
+                SpeechModels.families.forEach { family ->
+                    ModelFamilyCard(
+                        family = family,
+                        activeModelId = selectedModelId,
+                        downloadStates = downloadStates,
+                        captureActive = captureActive,
+                        nowMs = nowMs,
+                        onActivate = { model ->
+                            if (SherpaRecognizerHolder.canSwitchOrDeleteModel()) {
+                                selectedModelId = model.id
+                                store.selectedModelId = model.id
+                                SherpaRecognizerHolder.reset()
+                            }
+                        },
+                        onDownload = { model ->
+                            ModelDownloadService.start(context, model)
+                        },
+                        onCancelDownload = { model ->
+                            ModelDownloadService.cancel(context, model.id)
+                        },
                     )
                 }
             }
@@ -205,34 +167,29 @@ private fun ModelsSegmentedTabs(
     onSelect: (ModelsTab) -> Unit,
 ) {
     val colors = MuesliTheme.colors
-    val outerShape = RoundedCornerShape(MuesliCorners.medium)
-    val itemShape = RoundedCornerShape(MuesliCorners.small)
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(outerShape)
-            .background(colors.surfacePrimary, outerShape)
-            .border(0.5.dp, colors.surfaceBorder, outerShape)
-            .padding(4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            .clip(CircleShape)
+            .background(colors.surfacePrimary, CircleShape)
+            .padding(3.dp),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         ModelsTab.entries.forEach { tab ->
             val isSelected = tab == selected
+            val containerColor by animateColorAsState(
+                targetValue = if (isSelected) colors.backgroundRaised else Color.Transparent,
+                animationSpec = tween(durationMillis = 150),
+                label = "models-tab-bg",
+            )
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(min = 36.dp)
-                    .clip(itemShape)
-                    .background(if (isSelected) colors.backgroundRaised else Color.Transparent, itemShape)
-                    .then(
-                        if (isSelected) {
-                            Modifier.border(0.5.dp, colors.surfaceBorder, itemShape)
-                        } else {
-                            Modifier
-                        }
-                    )
+                    .heightIn(min = 34.dp)
+                    .clip(CircleShape)
+                    .background(containerColor, CircleShape)
                     .clickable { onSelect(tab) }
                     .padding(horizontal = MuesliSpacing.s12, vertical = 6.dp),
             ) {
@@ -246,7 +203,6 @@ private fun ModelsSegmentedTabs(
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ModelFamilyCard(
     family: SpeechModelFamily,
@@ -262,6 +218,7 @@ private fun ModelFamilyCard(
     val context = LocalContext.current
     val variants = remember(family) { family.models }
     if (variants.isEmpty()) return
+    val hasVariants = variants.size > 1
 
     val initialVariantId = remember(family, activeModelId) {
         variants.firstOrNull { it.id == activeModelId }?.id
@@ -310,7 +267,7 @@ private fun ModelFamilyCard(
                 .padding(MuesliSpacing.s16),
             verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
         ) {
-            // Header row: logo + family title/size/detail + status badge
+            // Header row: logo + title (and size for single-variant families) + detail + status badge
             Row(
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
@@ -319,7 +276,7 @@ private fun ModelFamilyCard(
                 Box(
                     modifier = Modifier
                         .size(40.dp)
-                        .clip(RoundedCornerShape(MuesliCorners.small))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(
                             when {
                                 isActive -> colors.success.copy(alpha = 0.14f)
@@ -327,7 +284,7 @@ private fun ModelFamilyCard(
                                 else -> colors.surfacePrimary
                             },
                         )
-                        .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.small)),
+                        .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(10.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
@@ -351,147 +308,131 @@ private fun ModelFamilyCard(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4),
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                        Text(
-                            family.title,
-                            style = MuesliTypography.headline,
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            ModelManager.formatBytes(model.totalSizeBytes),
-                            style = MuesliTypography.caption,
-                            color = colors.textTertiary,
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        if (badgeLabel != null) {
-                            Text(
-                                badgeLabel,
-                                style = MuesliTypography.captionMedium,
-                                color = if (isActive) colors.success else colors.textTertiary,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (isActive) colors.success.copy(alpha = 0.15f) else colors.surfacePrimary,
-                                    )
-                                    .padding(horizontal = MuesliSpacing.s8, vertical = 2.dp),
-                            )
-                        }
-                    }
+                    Text(
+                        text = buildAnnotatedString {
+                            withStyle(MuesliTypography.headline.copy(color = colors.textPrimary).toSpanStyle()) {
+                                append(if (hasVariants) family.title else model.displayName)
+                            }
+                            if (!hasVariants) {
+                                withStyle(MuesliTypography.caption.copy(color = colors.textTertiary).toSpanStyle()) {
+                                    append("  ${ModelManager.formatBytes(model.totalSizeBytes)}")
+                                }
+                            }
+                        },
+                    )
                     Text(
                         model.detail,
                         style = MuesliTypography.caption,
                         color = colors.textSecondary,
                     )
                 }
-            }
 
-            // Variant dropdown picker
-            if (variants.size > 1) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
+                if (badgeLabel != null) {
+                    Text(
+                        badgeLabel,
+                        style = MuesliTypography.captionMedium,
+                        color = if (isActive) colors.success else colors.textTertiary,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(MuesliCorners.small))
-                            .background(colors.surfacePrimary)
-                            .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.small))
-                            .clickable { dropdownExpanded = true }
-                            .padding(horizontal = MuesliSpacing.s12, vertical = 10.dp),
-                    ) {
-                        Text(
-                            "Variant",
-                            style = MuesliTypography.caption,
-                            color = colors.textTertiary,
-                        )
-                        Text(
-                            model.displayName,
-                            style = MuesliTypography.captionMedium,
-                            color = colors.textPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Icon(
-                            Icons.Default.KeyboardArrowDown,
-                            contentDescription = "Choose ${family.title} variant",
-                            tint = colors.textSecondary,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-
-                    DropdownMenu(
-                        expanded = dropdownExpanded,
-                        onDismissRequest = { dropdownExpanded = false },
-                        containerColor = colors.backgroundRaised,
-                    ) {
-                        variants.forEach { variant ->
-                            val variantDownloaded = ModelManager(context.applicationContext, variant).isDownloaded()
-                            val variantActive = variant.id == activeModelId && variantDownloaded
-                            DropdownMenuItem(
-                                text = {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                                        modifier = Modifier.fillMaxWidth(),
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                variant.displayName,
-                                                style = MuesliTypography.callout,
-                                                color = colors.textPrimary,
-                                            )
-                                            Text(
-                                                buildString {
-                                                    append(ModelManager.formatBytes(variant.totalSizeBytes))
-                                                    append(" · ")
-                                                    append(variant.capabilityLabel)
-                                                    if (variantActive) append(" · Active")
-                                                    else if (variantDownloaded) append(" · Downloaded")
-                                                },
-                                                style = MuesliTypography.caption,
-                                                color = if (variantActive) colors.success else colors.textTertiary,
-                                            )
-                                        }
-                                        if (variant.id == model.id) {
-                                            Icon(
-                                                Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = colors.accent,
-                                                modifier = Modifier.size(16.dp),
-                                            )
-                                        }
-                                    }
-                                },
-                                onClick = {
-                                    selectedVariantId = variant.id
-                                    dropdownExpanded = false
-                                    deleteBlockedMessage = null
-                                },
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(
+                                if (isActive) colors.success.copy(alpha = 0.15f) else colors.surfacePrimary,
                             )
-                        }
-                    }
+                            .padding(horizontal = MuesliSpacing.s8, vertical = 3.dp),
+                    )
                 }
             }
 
-            // Capability / size / architecture / realtime chips
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-            ) {
-                SectionInfoChip(ModelManager.formatBytes(model.totalSizeBytes))
-                SectionInfoChip(model.capabilityLabel)
-                SectionInfoChip(model.architectureLabel)
-                if (model.supportsRealtimeStreaming) {
-                    SectionInfoChip(
-                        text = "Realtime",
-                        tint = colors.accent,
-                        containerColor = colors.accentSubtle,
-                        borderColor = colors.accent.copy(alpha = 0.30f),
+            // Compact Variant picker (matching iOS SettingsView.variantPicker)
+            if (hasVariants) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        "Variant",
+                        style = MuesliTypography.caption,
+                        color = colors.textSecondary,
+                    )
+                    Box(modifier = Modifier.weight(1f, fill = false)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s4),
+                            modifier = Modifier
+                                .heightIn(min = 32.dp)
+                                .clip(RoundedCornerShape(MuesliCorners.small))
+                                .background(colors.accentSubtle)
+                                .clickable { dropdownExpanded = true }
+                                .padding(horizontal = MuesliSpacing.s12),
+                        ) {
+                            Text(
+                                model.displayName,
+                                style = MuesliTypography.captionMedium,
+                                color = colors.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Icon(
+                                Icons.Default.UnfoldMore,
+                                contentDescription = "Choose ${family.title} variant",
+                                tint = colors.accent,
+                                modifier = Modifier.size(14.dp),
+                            )
+                        }
+
+                        DropdownMenu(
+                            expanded = dropdownExpanded,
+                            onDismissRequest = { dropdownExpanded = false },
+                            containerColor = colors.backgroundRaised,
+                        ) {
+                            variants.forEach { variant ->
+                                val variantDownloaded = ModelManager(context.applicationContext, variant).isDownloaded()
+                                val variantActive = variant.id == activeModelId && variantDownloaded
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = when {
+                                                variantActive -> Icons.Default.CheckCircle
+                                                variantDownloaded -> Icons.Default.ArrowCircleDown
+                                                else -> Icons.Outlined.ArrowCircleDown
+                                            },
+                                            contentDescription = null,
+                                            tint = when {
+                                                variantActive -> colors.success
+                                                variantDownloaded -> colors.accent
+                                                else -> colors.textTertiary
+                                            },
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            variant.displayName,
+                                            style = MuesliTypography.callout,
+                                            color = colors.textPrimary,
+                                        )
+                                    },
+                                    trailingIcon = {
+                                        Text(
+                                            ModelManager.formatBytes(variant.totalSizeBytes),
+                                            style = MuesliTypography.caption,
+                                            color = colors.textTertiary,
+                                        )
+                                    },
+                                    onClick = {
+                                        selectedVariantId = variant.id
+                                        dropdownExpanded = false
+                                        deleteBlockedMessage = null
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        "~${ModelManager.formatBytes(model.totalSizeBytes)}",
+                        style = MuesliTypography.caption,
+                        color = colors.textTertiary,
                     )
                 }
             }
@@ -549,6 +490,14 @@ private fun ModelFamilyCard(
                 }
             }
 
+            model.license?.let { license ->
+                Text(
+                    "License: $license",
+                    style = MuesliTypography.caption,
+                    color = colors.textTertiary,
+                )
+            }
+
             // Live download status panel (ModelReadinessView-style)
             val failurePhase = downloadState?.phase as? ModelDownloadService.DownloadPhase.Failed
             when {
@@ -560,29 +509,11 @@ private fun ModelFamilyCard(
                     )
                 }
                 failurePhase != null && !isDownloaded -> {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(MuesliCorners.small))
-                            .background(colors.destructive.copy(alpha = 0.10f))
-                            .border(0.5.dp, colors.destructive.copy(alpha = 0.30f), RoundedCornerShape(MuesliCorners.small))
-                            .padding(MuesliSpacing.s12),
-                    ) {
-                        Icon(
-                            Icons.Default.ErrorOutline,
-                            contentDescription = null,
-                            tint = colors.destructive,
-                            modifier = Modifier.size(16.dp),
-                        )
-                        Text(
-                            failurePhase.message,
-                            style = MuesliTypography.caption,
-                            color = colors.textSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    Text(
+                        failurePhase.message,
+                        style = MuesliTypography.caption,
+                        color = colors.destructive,
+                    )
                 }
                 !isDownloaded && partialBytes > 0L -> {
                     Text(
@@ -593,21 +524,11 @@ private fun ModelFamilyCard(
                 }
             }
 
-            model.license?.let { license ->
-                Text(
-                    "License: $license",
-                    style = MuesliTypography.caption,
-                    color = colors.textTertiary,
-                )
-            }
-
             deleteBlockedMessage?.let { msg ->
                 Text(msg, style = MuesliTypography.caption, color = colors.destructive)
             }
 
-            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
-
-            // Controls row
+            // Controls row (directly below metadata, no divider)
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
@@ -615,22 +536,26 @@ private fun ModelFamilyCard(
             ) {
                 when {
                     isDownloading -> {
-                        SectionActionButton(
-                            label = "Cancel",
-                            tint = colors.textSecondary,
+                        TextButton(
                             onClick = { onCancelDownload(model) },
-                        )
+                            modifier = Modifier.heightIn(min = 36.dp),
+                        ) {
+                            Text(
+                                "Cancel",
+                                style = MuesliTypography.captionMedium,
+                                color = colors.textSecondary,
+                            )
+                        }
                     }
                     !isDownloaded -> {
                         val failed = downloadState?.phase is ModelDownloadService.DownloadPhase.Failed
-                        SectionActionButton(
+                        ModelCardButton(
                             label = when {
                                 failed -> "Retry"
                                 partialBytes > 0L -> "Resume Download"
                                 else -> "Download"
                             },
                             icon = Icons.Default.CloudDownload,
-                            tint = colors.accent,
                             onClick = {
                                 deleteBlockedMessage = null
                                 onDownload(model)
@@ -639,32 +564,17 @@ private fun ModelFamilyCard(
                     }
                     else -> {
                         if (!isActive) {
-                            SectionActionButton(
+                            ModelCardButton(
                                 label = "Set Active",
-                                tint = colors.accent,
                                 enabled = !captureActive,
                                 onClick = { onActivate(model) },
                             )
                         }
-                        Spacer(modifier = Modifier.weight(1f))
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(44.dp)
-                                .alpha(if (captureActive) 0.4f else 1f)
-                                .then(
-                                    if (!captureActive) Modifier.muesliPressable(scale = 0.92f) else Modifier
-                                )
-                                .clip(RoundedCornerShape(MuesliCorners.small))
-                                .clickable(enabled = !captureActive) { showDeleteConfirm = true },
-                        ) {
-                            Icon(
-                                Icons.Outlined.Delete,
-                                contentDescription = "Remove ${model.displayName}",
-                                tint = colors.destructive,
-                                modifier = Modifier.size(20.dp),
-                            )
-                        }
+                        ModelCardDeleteButton(
+                            modelName = model.displayName,
+                            enabled = !captureActive,
+                            onClick = { showDeleteConfirm = true },
+                        )
                     }
                 }
             }
@@ -819,53 +729,59 @@ private fun DownloadReadinessPanel(
     }
 }
 
+/** Tinted compact action button matching iOS `ModelCardButton`. */
 @Composable
-private fun SectionInfoChip(
-    text: String,
-    tint: Color? = null,
-    containerColor: Color? = null,
-    borderColor: Color? = null,
-) {
-    val colors = MuesliTheme.colors
-    Text(
-        text = text,
-        style = MuesliTypography.caption,
-        color = tint ?: colors.textSecondary,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(containerColor ?: colors.surfacePrimary)
-            .border(0.5.dp, borderColor ?: colors.surfaceBorder, RoundedCornerShape(6.dp))
-            .padding(horizontal = MuesliSpacing.s8, vertical = 3.dp),
-    )
-}
-
-@Composable
-private fun SectionActionButton(
+internal fun ModelCardButton(
     label: String,
-    tint: Color,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
 ) {
+    val colors = MuesliTheme.colors
     val shape = RoundedCornerShape(MuesliCorners.small)
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
-        modifier = Modifier
-            .heightIn(min = 38.dp)
+        modifier = modifier
+            .heightIn(min = 36.dp)
             .alpha(if (enabled) 1f else 0.45f)
             .then(if (enabled) Modifier.muesliPressable(scale = 0.96f) else Modifier)
             .clip(shape)
-            .background(tint.copy(alpha = 0.14f), shape)
-            .border(0.5.dp, tint.copy(alpha = 0.32f), shape)
+            .background(colors.accentSubtle, shape)
+            .border(1.dp, colors.accent.copy(alpha = 0.3f), shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = MuesliSpacing.s12, vertical = 8.dp),
+            .padding(horizontal = MuesliSpacing.s12),
     ) {
         if (icon != null) {
-            Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(16.dp))
+            Icon(icon, contentDescription = null, tint = colors.accent, modifier = Modifier.size(16.dp))
         }
-        Text(label, style = MuesliTypography.captionMedium, color = tint)
+        Text(label, style = MuesliTypography.captionMedium, color = colors.accent)
+    }
+}
+
+/** 44dp destructive trash button matching iOS `ModelCardDeleteButton`. */
+@Composable
+internal fun ModelCardDeleteButton(
+    modelName: String,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    val colors = MuesliTheme.colors
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(44.dp)
+            .alpha(if (enabled) 1f else 0.4f)
+            .then(if (enabled) Modifier.muesliPressable(scale = 0.92f) else Modifier)
+            .clip(RoundedCornerShape(MuesliCorners.small))
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Icon(
+            Icons.Outlined.Delete,
+            contentDescription = "Remove $modelName",
+            tint = colors.destructive,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
