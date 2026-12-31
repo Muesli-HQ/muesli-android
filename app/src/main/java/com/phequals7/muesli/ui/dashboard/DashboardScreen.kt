@@ -8,7 +8,6 @@ import androidx.activity.compose.BackHandler
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -41,8 +40,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -77,6 +80,8 @@ import com.phequals7.muesli.ui.notepad.LongVoiceNoteScreen
 import com.phequals7.muesli.ui.notepad.NotepadScreen
 import com.phequals7.muesli.ui.search.GlobalSearchScreen
 import com.phequals7.muesli.voicenotes.VoiceNoteAudioManager
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -112,6 +117,11 @@ enum class DashboardTab(
 private const val NAV_PREFS_NAME = "muesli_nav_prefs"
 private const val KEY_PINNED_SECTIONS = "pinned_sections"
 private val WIDE_BREAKPOINT = 700.dp
+
+private data class ActiveRecordingBrief(
+    val sessionId: String,
+    val elapsedSeconds: Int,
+)
 
 /**
  * Adaptive app shell mirroring muesli-ios `RootView.swift` (without sync):
@@ -153,22 +163,37 @@ fun DashboardScreen(
     var dismissedLongNoteForSessionId by remember { mutableStateOf<String?>(null) }
 
     val scope = rememberCoroutineScope()
-    val captureState by VoiceNoteAudioManager.captureState.collectAsState()
+    var activeRecordingBrief by remember { mutableStateOf<ActiveRecordingBrief?>(null) }
 
-    // Auto-promote active Quick Note recordings into LongVoiceNoteScreen once past threshold.
-    LaunchedEffect(captureState, activeNotepadSessionId) {
-        val recording = captureState as? VoiceNoteAudioManager.CaptureState.Recording
-        if (recording == null) {
-            dismissedLongNoteForSessionId = null
-            return@LaunchedEffect
-        }
-        if (activeNotepadSessionId == null &&
-            activeLongVoiceNoteSessionId == null &&
-            dismissedLongNoteForSessionId != recording.sessionId &&
-            store.longVoiceNoteModeEnabled &&
-            recording.elapsedSeconds >= store.longVoiceNoteThresholdSeconds
-        ) {
-            activeLongVoiceNoteSessionId = recording.sessionId
+    // Collect captureState without triggering root recompositions on every audio level update.
+    // Also auto-promote active Quick Note recordings into LongVoiceNoteScreen once past threshold.
+    LaunchedEffect(Unit) {
+        VoiceNoteAudioManager.captureState.collect { state ->
+            val recording = state as? VoiceNoteAudioManager.CaptureState.Recording
+            if (recording == null) {
+                if (activeRecordingBrief != null) {
+                    activeRecordingBrief = null
+                }
+                if (dismissedLongNoteForSessionId != null) {
+                    dismissedLongNoteForSessionId = null
+                }
+                return@collect
+            }
+            val nextBrief = ActiveRecordingBrief(
+                sessionId = recording.sessionId,
+                elapsedSeconds = recording.elapsedSeconds,
+            )
+            if (activeRecordingBrief != nextBrief) {
+                activeRecordingBrief = nextBrief
+            }
+            if (activeNotepadSessionId == null &&
+                activeLongVoiceNoteSessionId == null &&
+                dismissedLongNoteForSessionId != recording.sessionId &&
+                store.longVoiceNoteModeEnabled &&
+                recording.elapsedSeconds >= store.longVoiceNoteThresholdSeconds
+            ) {
+                activeLongVoiceNoteSessionId = recording.sessionId
+            }
         }
     }
 
@@ -216,7 +241,7 @@ fun DashboardScreen(
                     context,
                     Manifest.permission.RECORD_AUDIO,
                 ) == PackageManager.PERMISSION_GRANTED
-                if (hasMicPermission && captureState is VoiceNoteAudioManager.CaptureState.Idle) {
+                if (hasMicPermission && VoiceNoteAudioManager.captureState.value is VoiceNoteAudioManager.CaptureState.Idle) {
                     VoiceNoteAudioManager.startRecording(
                         context = context,
                         store = store,
@@ -319,22 +344,39 @@ fun DashboardScreen(
                 initialPage = pageTabs.indexOf(activeTab).coerceAtLeast(0),
                 pageCount = { pageTabs.size },
             )
+            val tabScrollSpec = remember {
+                spring<Float>(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 460f,
+                )
+            }
+            val highlightedTabIndex by remember(pagerState) {
+                derivedStateOf { pagerState.targetPage }
+            }
 
-            // Sync external tab changes (e.g., Settings link, tab bar tap, pin change) into pager.
+            // Sync external tab changes (drawer, search match, shortcut, Settings link, pin change) into pager.
             LaunchedEffect(activeTab, pageTabs) {
                 val targetIndex = pageTabs.indexOf(activeTab)
-                if (targetIndex >= 0 && targetIndex != pagerState.currentPage) {
-                    pagerState.animateScrollToPage(targetIndex)
+                if (targetIndex >= 0 &&
+                    pagerState.currentPage != targetIndex &&
+                    pagerState.targetPage != targetIndex
+                ) {
+                    pagerState.animateScrollToPage(targetIndex, animationSpec = tabScrollSpec)
                 }
             }
 
-            // Sync user swipes back into activeTab with subtle haptic feedback.
-            LaunchedEffect(pagerState.settledPage, pageTabs) {
-                val settled = pageTabs.getOrNull(pagerState.settledPage)
-                if (settled != null && settled != activeTab) {
-                    activeTab = settled
-                    MuesliHaptics.tabSelect(view)
-                }
+            // Sync user swipes back into activeTab once settled without fighting animateScrollToPage.
+            LaunchedEffect(pagerState, pageTabs) {
+                snapshotFlow { pagerState.settledPage }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { settledPage ->
+                        val settled = pageTabs.getOrNull(settledPage)
+                        if (settled != null && settled != activeTab) {
+                            activeTab = settled
+                            MuesliHaptics.tabSelect(view)
+                        }
+                    }
             }
 
             Box(modifier = Modifier.fillMaxSize()) {
@@ -354,6 +396,7 @@ fun DashboardScreen(
                         ) {
                             HorizontalPager(
                                 state = pagerState,
+                                beyondViewportPageCount = 2,
                                 modifier = Modifier.fillMaxSize(),
                             ) { pageIndex ->
                                 val pageTab = pageTabs.getOrNull(pageIndex) ?: return@HorizontalPager
@@ -375,8 +418,23 @@ fun DashboardScreen(
                         // Floating translucent bottom tab bar over the pager so lists scroll underneath.
                         MuesliFloatingTabBar(
                             pinnedTabs = pinnedTabs,
-                            activeTab = activeTab,
-                            onTabSelected = ::selectTab,
+                            selectedIndex = highlightedTabIndex,
+                            pageFractionProvider = {
+                                (pagerState.currentPage + pagerState.currentPageOffsetFraction)
+                                    .coerceIn(0f, (pinnedTabs.size - 1).coerceAtLeast(0).toFloat())
+                            },
+                            onTabSelected = { tab ->
+                                val targetIndex = pageTabs.indexOf(tab)
+                                if (tab != activeTab) {
+                                    activeTab = tab
+                                    MuesliHaptics.tabSelect(view)
+                                }
+                                if (targetIndex >= 0 && pagerState.targetPage != targetIndex) {
+                                    scope.launch {
+                                        pagerState.animateScrollToPage(targetIndex, animationSpec = tabScrollSpec)
+                                    }
+                                }
+                            },
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .fillMaxWidth()
@@ -474,8 +532,7 @@ fun DashboardScreen(
 
         val longNoteId = activeLongVoiceNoteSessionId
         if (longNoteId != null) {
-            val activeRec = (captureState as? VoiceNoteAudioManager.CaptureState.Recording)
-                ?.takeIf { it.sessionId == longNoteId }
+            val activeBrief = activeRecordingBrief?.takeIf { it.sessionId == longNoteId }
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -484,9 +541,9 @@ fun DashboardScreen(
                 LongVoiceNoteScreen(
                     store = store,
                     sessionId = longNoteId,
-                    activeElapsedSeconds = activeRec?.elapsedSeconds ?: 0,
-                    activeLevel = activeRec?.inputLevel ?: 0f,
-                    isActivelyRecording = activeRec != null,
+                    activeElapsedSeconds = activeBrief?.elapsedSeconds ?: 0,
+                    activeLevel = 0f,
+                    isActivelyRecording = activeBrief != null,
                     onStopRecording = {
                         VoiceNoteAudioManager.stopRecording(
                             context = context,
@@ -504,7 +561,7 @@ fun DashboardScreen(
                         activeLongVoiceNoteSessionId = null
                     },
                     onDismiss = {
-                        if (activeRec != null) {
+                        if (activeBrief != null) {
                             dismissedLongNoteForSessionId = longNoteId
                         }
                         activeLongVoiceNoteSessionId = null
@@ -635,58 +692,50 @@ private fun SearchIconButton(
 @Composable
 private fun MuesliFloatingTabBar(
     pinnedTabs: List<DashboardTab>,
-    activeTab: DashboardTab,
+    selectedIndex: Int,
+    pageFractionProvider: () -> Float,
     onTabSelected: (DashboardTab) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val colors = MuesliTheme.colors
     val containerShape = RoundedCornerShape(MuesliNavigation.containerCornerRadius)
     val selectionShape = RoundedCornerShape(MuesliNavigation.selectionCornerRadius)
-    val selectedIndex = pinnedTabs.indexOf(activeTab)
+    val pillColor = colors.accent.copy(alpha = 0.16f)
 
-    BoxWithConstraints(
+    Box(
         modifier = modifier
-            .shadow(
-                elevation = 10.dp,
-                shape = containerShape,
-                ambientColor = Color.Black.copy(alpha = 0.35f),
-                spotColor = Color.Black.copy(alpha = 0.35f),
-            )
-            .clip(containerShape)
+            .graphicsLayer {
+                shadowElevation = 8.dp.toPx()
+                shape = containerShape
+                clip = true
+                ambientShadowColor = Color.Black.copy(alpha = 0.35f)
+                spotShadowColor = Color.Black.copy(alpha = 0.35f)
+            }
             .background(colors.backgroundRaised.copy(alpha = 0.97f), containerShape)
             .border(0.75.dp, colors.surfaceBorder, containerShape)
             .padding(MuesliNavigation.containerPadding),
     ) {
-        val count = pinnedTabs.size.coerceAtLeast(1)
-        val totalSpacing = MuesliNavigation.itemSpacing * (count - 1)
-        val itemWidth = ((maxWidth - totalSpacing) / count).coerceAtLeast(0.dp)
-
-        if (selectedIndex >= 0) {
-            val indicatorOffset by animateDpAsState(
-                targetValue = (itemWidth + MuesliNavigation.itemSpacing) * selectedIndex,
-                animationSpec = spring(
-                    dampingRatio = 0.78f,
-                    stiffness = Spring.StiffnessMedium,
-                ),
-                label = "nav-selection-offset",
-            )
-
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorOffset)
-                    .width(itemWidth)
-                    .height(MuesliNavigation.itemHeight)
-                    .clip(selectionShape)
-                    .background(colors.accent.copy(alpha = 0.16f), selectionShape),
-            )
-        }
-
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .drawBehind {
+                    val count = pinnedTabs.size.coerceAtLeast(1)
+                    val spacingPx = MuesliNavigation.itemSpacing.toPx()
+                    val itemWidth = ((size.width - spacingPx * (count - 1)) / count).coerceAtLeast(0f)
+                    val frac = pageFractionProvider().coerceIn(0f, (count - 1).toFloat())
+                    val left = frac * (itemWidth + spacingPx)
+                    val radius = MuesliNavigation.selectionCornerRadius.toPx()
+                    drawRoundRect(
+                        color = pillColor,
+                        topLeft = Offset(left, 0f),
+                        size = Size(itemWidth, size.height),
+                        cornerRadius = CornerRadius(radius, radius),
+                    )
+                },
             horizontalArrangement = Arrangement.spacedBy(MuesliNavigation.itemSpacing),
         ) {
-            pinnedTabs.forEach { tab ->
-                val isSelected = tab == activeTab
+            pinnedTabs.forEachIndexed { index, tab ->
+                val isSelected = index == selectedIndex
                 val interactionSource = remember { MutableInteractionSource() }
                 Column(
                     modifier = Modifier

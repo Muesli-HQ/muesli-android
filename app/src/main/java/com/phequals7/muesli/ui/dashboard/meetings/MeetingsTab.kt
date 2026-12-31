@@ -59,6 +59,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -93,6 +94,8 @@ import com.phequals7.muesli.ui.components.MuesliSurfaceCard
 import com.phequals7.muesli.ui.components.ModelReadinessBanner
 import com.phequals7.muesli.ui.components.muesliPressable
 import com.phequals7.muesli.ui.components.rememberSelectedSpeechModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -135,8 +138,18 @@ fun MeetingsTab(
     val selectedModel = rememberSelectedSpeechModel(store)
     val downloadStates by ModelDownloadService.states.collectAsState()
     val selectedDownloadState = downloadStates[selectedModel.id]
-    val modelReady = remember(selectedModel.id, selectedDownloadState?.phase) {
-        ModelManager(context.applicationContext, selectedModel).isDownloaded()
+    val appContext = remember(context) { context.applicationContext }
+    val initialModelReady = remember(selectedModel.id) {
+        ModelManager(appContext, selectedModel).isDownloaded()
+    }
+    val modelReady by produceState(
+        initialValue = initialModelReady,
+        key1 = selectedModel.id,
+        key2 = selectedDownloadState?.phase,
+    ) {
+        value = withContext(Dispatchers.IO) {
+            ModelManager(appContext, selectedModel).isDownloaded()
+        }
     }
 
     LaunchedEffect(initialMeetingId) {
