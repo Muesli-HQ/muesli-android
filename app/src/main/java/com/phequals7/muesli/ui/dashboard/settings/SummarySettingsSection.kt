@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -222,6 +223,9 @@ fun SummarySettingsSection(
                         onCheckedChange = {
                             summariesEnabled = it
                             store.summariesEnabled = it
+                            if (!it) {
+                                cancelDeviceCodeSignIn()
+                            }
                         },
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = colors.onAccent,
@@ -235,189 +239,193 @@ fun SummarySettingsSection(
             }
         }
 
-        // Backend picker
-        SummaryCard {
-            Text("Summary Provider", style = MuesliTypography.headline, color = colors.textPrimary)
-            SummaryBackend.entries.forEachIndexed { index, option ->
-                SummaryChoiceRow(
-                    title = option.label,
-                    subtitle = option.subtitle,
-                    selected = backend == option,
-                    onClick = {
-                        backend = option
-                        summaryPrefs.backend = option
-                        selectedModel = summaryPrefs.getModel(option)
-                        if (option == SummaryBackend.CUSTOM_LLM) {
-                            val stored = loadCustomDraft()
-                            customSaved = stored
-                            customDraft = stored
-                            customSavedBanner = false
-                            customSaveError = null
-                        }
-                    },
-                )
-                if (index < SummaryBackend.entries.lastIndex) {
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
-                }
-            }
-        }
-
-        when (backend) {
-            SummaryBackend.CHATGPT -> {
+        AnimatedVisibility(visible = !showMasterToggle || summariesEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s16)) {
+                // Backend picker
                 SummaryCard {
-                    Text("ChatGPT Account", style = MuesliTypography.headline, color = colors.textPrimary)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(10.dp)
-                                .clip(CircleShape)
-                                .background(if (isSignedIn) colors.success else colors.textTertiary),
-                        )
-                        Spacer(modifier = Modifier.width(MuesliSpacing.s8))
-                        Text(
-                            if (isSignedIn) "Signed in" else "Not signed in",
-                            style = MuesliTypography.callout,
-                            color = if (isSignedIn) colors.success else colors.textSecondary,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-
-                    if (!isSignedIn) {
-                        MuesliPrimaryButton(
-                            onClick = ::startDeviceCodeSignIn,
-                            enabled = signInJob == null,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text("Sign in with ChatGPT", color = colors.onAccent)
-                        }
-                        Text(
-                            "Uses a one-time code at auth.openai.com/codex/device. Credentials are encrypted on this device.",
-                            style = MuesliTypography.caption,
-                            color = colors.textSecondary,
-                        )
-                    } else {
-                        TextButton(
+                    Text("Summary Provider", style = MuesliTypography.headline, color = colors.textPrimary)
+                    SummaryBackend.entries.forEachIndexed { index, option ->
+                        SummaryChoiceRow(
+                            title = option.label,
+                            subtitle = option.subtitle,
+                            selected = backend == option,
                             onClick = {
-                                authManager.signOut()
-                                isSignedIn = false
-                                signInError = null
+                                backend = option
+                                summaryPrefs.backend = option
+                                selectedModel = summaryPrefs.getModel(option)
+                                if (option == SummaryBackend.CUSTOM_LLM) {
+                                    val stored = loadCustomDraft()
+                                    customSaved = stored
+                                    customDraft = stored
+                                    customSavedBanner = false
+                                    customSaveError = null
+                                }
                             },
-                            contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
-                        ) {
-                            Text("Sign Out", style = MuesliTypography.captionMedium, color = colors.destructive)
+                        )
+                        if (index < SummaryBackend.entries.lastIndex) {
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
                         }
-                    }
-
-                    signInError?.let {
-                        Text(it, style = MuesliTypography.caption, color = colors.destructive)
                     }
                 }
 
-                SummaryModelCard(
-                    presets = SummaryModelPreset.menuPresets(backend.presets, selectedModel),
-                    selectedModel = selectedModel,
-                    defaultModelId = backend.defaultModel,
-                    onSelect = { modelId ->
-                        selectedModel = modelId
-                        summaryPrefs.setModel(backend, modelId)
-                    },
-                )
-            }
-
-            SummaryBackend.OPENROUTER,
-            SummaryBackend.OPENAI,
-            SummaryBackend.ANTHROPIC,
-            -> {
-                SummaryCard {
-                    SummaryFieldTitle(icon = Icons.Default.Key, title = "${backend.label} API Key")
-                    OutlinedTextField(
-                        value = apiKeyInput,
-                        onValueChange = { value ->
-                            apiKeyInput = value
-                            try {
-                                secretStore.putApiKey(backend.id, value)
-                                keySaveError = null
-                            } catch (e: Exception) {
-                                keySaveError = e.message ?: "Failed to save API key."
+                when (backend) {
+                    SummaryBackend.CHATGPT -> {
+                        SummaryCard {
+                            Text("ChatGPT Account", style = MuesliTypography.headline, color = colors.textPrimary)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(10.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSignedIn) colors.success else colors.textTertiary),
+                                )
+                                Spacer(modifier = Modifier.width(MuesliSpacing.s8))
+                                Text(
+                                    if (isSignedIn) "Signed in" else "Not signed in",
+                                    style = MuesliTypography.callout,
+                                    color = if (isSignedIn) colors.success else colors.textSecondary,
+                                    modifier = Modifier.weight(1f),
+                                )
                             }
-                        },
-                        placeholder = { Text(apiKeyPlaceholder(backend), color = colors.textTertiary) },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        textStyle = MuesliTypography.body,
-                        colors = summaryTextFieldColors(),
-                        shape = RoundedCornerShape(MuesliCorners.small),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Text(
-                        if (apiKeyInput.isNotBlank()) {
-                            "Key encrypted in Android Keystore on this device."
-                        } else {
-                            apiKeyHint(backend)
-                        },
-                        style = MuesliTypography.caption,
-                        color = if (apiKeyInput.isNotBlank()) colors.success else colors.textSecondary,
-                    )
-                    keySaveError?.let {
-                        Text(it, style = MuesliTypography.caption, color = colors.destructive)
+
+                            if (!isSignedIn) {
+                                MuesliPrimaryButton(
+                                    onClick = ::startDeviceCodeSignIn,
+                                    enabled = signInJob == null,
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Text("Sign in with ChatGPT", color = colors.onAccent)
+                                }
+                                Text(
+                                    "Uses a one-time code at auth.openai.com/codex/device. Credentials are encrypted on this device.",
+                                    style = MuesliTypography.caption,
+                                    color = colors.textSecondary,
+                                )
+                            } else {
+                                TextButton(
+                                    onClick = {
+                                        authManager.signOut()
+                                        isSignedIn = false
+                                        signInError = null
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 0.dp, vertical = 4.dp),
+                                ) {
+                                    Text("Sign Out", style = MuesliTypography.captionMedium, color = colors.destructive)
+                                }
+                            }
+
+                            signInError?.let {
+                                Text(it, style = MuesliTypography.caption, color = colors.destructive)
+                            }
+                        }
+
+                        SummaryModelCard(
+                            presets = SummaryModelPreset.menuPresets(backend.presets, selectedModel),
+                            selectedModel = selectedModel,
+                            defaultModelId = backend.defaultModel,
+                            onSelect = { modelId ->
+                                selectedModel = modelId
+                                summaryPrefs.setModel(backend, modelId)
+                            },
+                        )
+                    }
+
+                    SummaryBackend.OPENROUTER,
+                    SummaryBackend.OPENAI,
+                    SummaryBackend.ANTHROPIC,
+                    -> {
+                        SummaryCard {
+                            SummaryFieldTitle(icon = Icons.Default.Key, title = "${backend.label} API Key")
+                            OutlinedTextField(
+                                value = apiKeyInput,
+                                onValueChange = { value ->
+                                    apiKeyInput = value
+                                    try {
+                                        secretStore.putApiKey(backend.id, value)
+                                        keySaveError = null
+                                    } catch (e: Exception) {
+                                        keySaveError = e.message ?: "Failed to save API key."
+                                    }
+                                },
+                                placeholder = { Text(apiKeyPlaceholder(backend), color = colors.textTertiary) },
+                                singleLine = true,
+                                visualTransformation = PasswordVisualTransformation(),
+                                textStyle = MuesliTypography.body,
+                                colors = summaryTextFieldColors(),
+                                shape = RoundedCornerShape(MuesliCorners.small),
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                if (apiKeyInput.isNotBlank()) {
+                                    "Key encrypted in Android Keystore on this device."
+                                } else {
+                                    apiKeyHint(backend)
+                                },
+                                style = MuesliTypography.caption,
+                                color = if (apiKeyInput.isNotBlank()) colors.success else colors.textSecondary,
+                            )
+                            keySaveError?.let {
+                                Text(it, style = MuesliTypography.caption, color = colors.destructive)
+                            }
+                        }
+
+                        SummaryModelCard(
+                            presets = SummaryModelPreset.menuPresets(backend.presets, selectedModel),
+                            selectedModel = selectedModel,
+                            defaultModelId = backend.defaultModel,
+                            onSelect = { modelId ->
+                                selectedModel = modelId
+                                summaryPrefs.setModel(backend, modelId)
+                            },
+                        )
+                    }
+
+                    SummaryBackend.CUSTOM_LLM -> {
+                        CustomLlmEditorCard(
+                            draft = customDraft,
+                            saved = customSaved,
+                            showsSavedConfirmation = customSavedBanner,
+                            saveError = customSaveError,
+                            onDraftChange = { updated ->
+                                customDraft = updated
+                                if (updated.hasChanges(customSaved)) {
+                                    customSavedBanner = false
+                                }
+                            },
+                            onSave = {
+                                try {
+                                    customDraft.save(
+                                        loadApiKey = { secretStore.getApiKey(SummaryBackend.CUSTOM_LLM.id) },
+                                        saveApiKey = { key -> secretStore.putApiKey(SummaryBackend.CUSTOM_LLM.id, key) },
+                                        loadHeaders = { secretStore.getCustomLlmHeaders() },
+                                        saveHeaders = { headers -> secretStore.putCustomLlmHeaders(headers) },
+                                        savePrefs = { url, format, model -> summaryPrefs.saveCustomLlmPrefs(url, format, model) },
+                                    )
+                                    val reloaded = loadCustomDraft()
+                                    customSaved = reloaded
+                                    customDraft = reloaded
+                                    customSaveError = null
+                                    customSavedBanner = true
+                                } catch (e: Exception) {
+                                    customSaveError = e.message ?: "Failed to save Custom LLM settings."
+                                }
+                            },
+                        )
                     }
                 }
 
-                SummaryModelCard(
-                    presets = SummaryModelPreset.menuPresets(backend.presets, selectedModel),
-                    selectedModel = selectedModel,
-                    defaultModelId = backend.defaultModel,
-                    onSelect = { modelId ->
-                        selectedModel = modelId
-                        summaryPrefs.setModel(backend, modelId)
+                Text(
+                    if (backend == SummaryBackend.CUSTOM_LLM) {
+                        "Transcripts are sent only to this endpoint, such as your own server on Tailscale."
+                    } else {
+                        "Transcripts are sent to ${backend.label} for summaries. API usage is billed separately."
                     },
-                )
-            }
-
-            SummaryBackend.CUSTOM_LLM -> {
-                CustomLlmEditorCard(
-                    draft = customDraft,
-                    saved = customSaved,
-                    showsSavedConfirmation = customSavedBanner,
-                    saveError = customSaveError,
-                    onDraftChange = { updated ->
-                        customDraft = updated
-                        if (updated.hasChanges(customSaved)) {
-                            customSavedBanner = false
-                        }
-                    },
-                    onSave = {
-                        try {
-                            customDraft.save(
-                                loadApiKey = { secretStore.getApiKey(SummaryBackend.CUSTOM_LLM.id) },
-                                saveApiKey = { key -> secretStore.putApiKey(SummaryBackend.CUSTOM_LLM.id, key) },
-                                loadHeaders = { secretStore.getCustomLlmHeaders() },
-                                saveHeaders = { headers -> secretStore.putCustomLlmHeaders(headers) },
-                                savePrefs = { url, format, model -> summaryPrefs.saveCustomLlmPrefs(url, format, model) },
-                            )
-                            val reloaded = loadCustomDraft()
-                            customSaved = reloaded
-                            customDraft = reloaded
-                            customSaveError = null
-                            customSavedBanner = true
-                        } catch (e: Exception) {
-                            customSaveError = e.message ?: "Failed to save Custom LLM settings."
-                        }
-                    },
+                    style = MuesliTypography.caption,
+                    color = colors.textSecondary,
+                    modifier = Modifier.padding(horizontal = MuesliSpacing.s4),
                 )
             }
         }
-
-        Text(
-            if (backend == SummaryBackend.CUSTOM_LLM) {
-                "Transcripts are sent only to this endpoint, such as your own server on Tailscale."
-            } else {
-                "Transcripts are sent to ${backend.label} for summaries. API usage is billed separately."
-            },
-            style = MuesliTypography.caption,
-            color = colors.textSecondary,
-            modifier = Modifier.padding(horizontal = MuesliSpacing.s4),
-        )
     }
 
     if (showDeviceDialog) {

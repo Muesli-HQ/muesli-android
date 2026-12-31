@@ -300,9 +300,6 @@ fun OnboardingScreen(
                     OnboardingStep.KEYBOARD -> KeyboardStep(
                         enabled = keyboardEnabled,
                         onEnabledChange = { keyboardEnabled = it },
-                        isModelDownloaded = isModelDownloaded,
-                        isModelDownloading = isModelDownloading,
-                        modelShortName = modelController.selectedModel.shortName,
                     )
                     OnboardingStep.MODEL -> ModelStep(
                         controller = modelController,
@@ -469,13 +466,9 @@ private fun MicrophoneStep(
 private fun KeyboardStep(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
-    isModelDownloaded: Boolean,
-    isModelDownloading: Boolean,
-    modelShortName: String,
 ) {
     val context = LocalContext.current
     val colors = MuesliTheme.colors
-    var verificationText by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -486,7 +479,7 @@ private fun KeyboardStep(
 
     OnboardingStepBody(
         title = "Keyboard",
-        subtitle = "The Muesli keyboard lets you dictate into any text field, in any app. Enable it once in system settings, then try it right here.",
+        subtitle = "The Muesli keyboard lets you dictate into any text field, in any app. Enable it once in Android settings.",
         hasSkipButton = !enabled,
     ) {
         OnboardingCard {
@@ -521,33 +514,6 @@ private fun KeyboardStep(
                     }
                 }
             }
-        }
-
-        // Interactive verification field matching iOS KeyboardSetupVerificationView
-        OnboardingCard {
-            Column(verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s4)) {
-                Text("Try the keyboard", style = MuesliTypography.headline, color = colors.textPrimary)
-                Text(
-                    when {
-                        isModelDownloaded -> "Tap below, switch to Muesli Keyboard with the globe or keyboard-picker button, and try a quick dictation."
-                        isModelDownloading -> "You can enable Muesli Keyboard now — $modelShortName is finishing in the background so dictation will work as soon as it's ready."
-                        else -> "Enable Muesli Keyboard now, then download $modelShortName in Settings → Models to dictate."
-                    },
-                    style = MuesliTypography.caption,
-                    color = colors.textSecondary,
-                )
-            }
-            OutlinedTextField(
-                value = verificationText,
-                onValueChange = { verificationText = it },
-                placeholder = { Text("Tap to try Muesli Keyboard", color = colors.textTertiary) },
-                textStyle = MuesliTypography.body,
-                colors = onboardingTextFieldColors(),
-                shape = RoundedCornerShape(MuesliCorners.small),
-                minLines = 2,
-                maxLines = 4,
-                modifier = Modifier.fillMaxWidth(),
-            )
         }
     }
 }
