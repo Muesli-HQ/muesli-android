@@ -34,15 +34,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.ArrowDownward
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.FilterList
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.UnfoldMore
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -78,8 +79,8 @@ import com.phequals7.muesli.data.entity.Transcript
 import com.phequals7.muesli.meetings.MeetingRecordingController
 import com.phequals7.muesli.meetings.MeetingReprocessor
 import com.phequals7.muesli.meetings.MeetingTemplate
+import com.phequals7.muesli.model.ModelDownloadService
 import com.phequals7.muesli.model.ModelManager
-import com.phequals7.muesli.model.SpeechModels
 import com.phequals7.muesli.theme.LocalMuesliBottomBarClearance
 import com.phequals7.muesli.theme.MuesliCorners
 import com.phequals7.muesli.theme.MuesliSpacing
@@ -89,7 +90,9 @@ import com.phequals7.muesli.ui.components.MuesliElapsedBadge
 import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.MuesliPrimaryButton
 import com.phequals7.muesli.ui.components.MuesliSurfaceCard
+import com.phequals7.muesli.ui.components.ModelReadinessBanner
 import com.phequals7.muesli.ui.components.muesliPressable
+import com.phequals7.muesli.ui.components.rememberSelectedSpeechModel
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -129,7 +132,12 @@ fun MeetingsTab(
     val resummarizingIds by MeetingReprocessor.resummarizingIds.collectAsState()
     val retranscribingIds by MeetingReprocessor.retranscribingIds.collectAsState()
 
-    val modelReady = remember { ModelManager(context.applicationContext).isDownloaded() }
+    val selectedModel = rememberSelectedSpeechModel(store)
+    val downloadStates by ModelDownloadService.states.collectAsState()
+    val selectedDownloadState = downloadStates[selectedModel.id]
+    val modelReady = remember(selectedModel.id, selectedDownloadState?.phase) {
+        ModelManager(context.applicationContext, selectedModel).isDownloaded()
+    }
 
     LaunchedEffect(initialMeetingId) {
         if (!initialMeetingId.isNullOrBlank()) {
@@ -270,23 +278,19 @@ fun MeetingsTab(
         // ── Optional Import Audio from Files action ─────────────────────
         if (onImportAudioClick != null) {
             item {
-                val shape = RoundedCornerShape(MuesliCorners.medium)
                 val interactionSource = remember { MutableInteractionSource() }
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
                     modifier = Modifier
                         .muesliPressable(scale = 0.97f, interactionSource = interactionSource)
-                        .clip(shape)
-                        .background(colors.backgroundRaised, shape)
-                        .border(0.5.dp, colors.surfaceBorder, shape)
                         .clickable(
                             interactionSource = interactionSource,
                             indication = null,
                             role = Role.Button,
                             onClick = onImportAudioClick,
                         )
-                        .padding(horizontal = MuesliSpacing.s12, vertical = 10.dp),
+                        .padding(vertical = 4.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Default.FileOpen,
@@ -376,17 +380,13 @@ fun MeetingsTab(
                             onSelected = { selectedTemplate = it },
                         )
 
-                        if (!modelReady) {
-                            Text(
-                                text = "Requires the ${SpeechModels.selected(context).shortName} model — download it from Settings first.",
-                                style = MuesliTypography.caption,
-                                color = colors.destructive,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(MuesliCorners.small))
-                                    .clickable { onNavigateToSettings() }
-                                    .padding(vertical = 2.dp),
-                            )
-                        }
+                        ModelReadinessBanner(
+                            model = selectedModel,
+                            isDownloaded = modelReady,
+                            downloadState = selectedDownloadState,
+                            onDownloadOrRetry = { ModelDownloadService.start(context, selectedModel) },
+                            onCancel = { ModelDownloadService.cancel(context, selectedModel.id) },
+                        )
 
                         MuesliPrimaryButton(
                             onClick = { startMeeting() },
@@ -582,26 +582,31 @@ fun MeetingsTab(
             item {
                 MuesliSurfaceCard {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        horizontalAlignment = Alignment.Start,
                         verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(MuesliSpacing.s24),
+                            .padding(MuesliSpacing.s20),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Groups,
-                            contentDescription = null,
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(32.dp),
-                        )
-                        Text(
-                            text = if (meetings.isEmpty()) "No meetings recorded" else "No matches",
-                            style = MuesliTypography.headline,
-                            color = colors.textPrimary,
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Groups,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = if (meetings.isEmpty()) "No meetings yet" else "No matches",
+                                style = MuesliTypography.headline,
+                                color = colors.textPrimary,
+                            )
+                        }
                         Text(
                             text = if (meetings.isEmpty()) {
-                                "Start a meeting above to capture notes."
+                                "Recorded meetings stay on this phone and can be transcribed with the local model."
                             } else {
                                 "Adjust the search or filter to find another meeting."
                             },
@@ -783,6 +788,7 @@ private fun TemplatePicker(
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
             modifier = Modifier
                 .fillMaxWidth()
                 .muesliPressable(scale = 0.99f, interactionSource = interactionSource)
@@ -797,6 +803,12 @@ private fun TemplatePicker(
                 )
                 .padding(MuesliSpacing.s12),
         ) {
+            Icon(
+                imageVector = Icons.Default.Description,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -813,9 +825,10 @@ private fun TemplatePicker(
                 )
             }
             Icon(
-                imageVector = Icons.Default.ArrowDropDown,
+                imageVector = Icons.Default.UnfoldMore,
                 contentDescription = "Choose template",
-                tint = colors.textSecondary,
+                tint = colors.textTertiary,
+                modifier = Modifier.size(18.dp),
             )
         }
         DropdownMenu(

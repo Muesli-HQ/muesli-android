@@ -104,6 +104,7 @@ import com.phequals7.muesli.data.SharedStore
 import com.phequals7.muesli.data.entity.DictationResult
 import com.phequals7.muesli.data.entity.RecordingSession
 import com.phequals7.muesli.engine.SherpaRecognizerHolder
+import com.phequals7.muesli.model.ModelDownloadService
 import com.phequals7.muesli.model.ModelManager
 import com.phequals7.muesli.model.SpeechModels
 import com.phequals7.muesli.theme.LocalMuesliBottomBarClearance
@@ -117,7 +118,9 @@ import com.phequals7.muesli.ui.components.MuesliHaptics
 import com.phequals7.muesli.ui.components.MuesliInlineWaveform
 import com.phequals7.muesli.ui.components.MuesliPrimaryButton
 import com.phequals7.muesli.ui.components.MuesliWaveformMode
+import com.phequals7.muesli.ui.components.ModelReadinessBanner
 import com.phequals7.muesli.ui.components.muesliPressable
+import com.phequals7.muesli.ui.components.rememberSelectedSpeechModel
 import com.phequals7.muesli.voicenotes.VoiceNoteAudioManager
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -155,7 +158,12 @@ fun VoiceNotesTab(
 
     // Capture mode & model selection state
     var captureMode by remember { mutableStateOf(CaptureMode.QUICK_NOTE) }
-    var selectedModelId by remember { mutableStateOf(SpeechModels.byId(store.selectedModelId).id) }
+    val selectedModel = rememberSelectedSpeechModel(store)
+    val downloadStates by ModelDownloadService.states.collectAsState()
+    val selectedDownloadState = downloadStates[selectedModel.id]
+    val isSelectedModelReady = remember(selectedModel.id, selectedDownloadState?.phase) {
+        ModelManager(context.applicationContext, selectedModel).isDownloaded()
+    }
     var selectedDetailDictationId by remember { mutableStateOf<String?>(null) }
 
     // Disk-backed voice note capture & re-transcription state
@@ -180,7 +188,6 @@ fun VoiceNotesTab(
     }
 
     LaunchedEffect(Unit) {
-        selectedModelId = SpeechModels.byId(store.selectedModelId).id
         launch { store.getDictationResultsFlow().collect { dictationsList = it } }
         launch { store.getRecordingSessionsFlow().collect { sessionsList = it } }
     }
@@ -192,7 +199,7 @@ fun VoiceNotesTab(
                 (it.phase == "failed" || it.phase == "transcriptionQueued")
         }
     }
-    val selectedModelShortName = remember(selectedModelId) { SpeechModels.byId(selectedModelId).shortName }
+    val selectedModelShortName = selectedModel.shortName
 
     // Show detail screen inline when a voice note with retained audio is selected
     val selectedDictation = selectedDetailDictationId?.let { id ->
@@ -350,6 +357,16 @@ fun VoiceNotesTab(
                         onSelect = { captureMode = it },
                     )
 
+                    if (!isCaptureActive) {
+                        ModelReadinessBanner(
+                            model = selectedModel,
+                            isDownloaded = isSelectedModelReady,
+                            downloadState = selectedDownloadState,
+                            onDownloadOrRetry = { ModelDownloadService.start(context, selectedModel) },
+                            onCancel = { ModelDownloadService.cancel(context, selectedModel.id) },
+                        )
+                    }
+
                     AnimatedContent(
                         targetState = isCaptureActive,
                         transitionSpec = {
@@ -372,9 +389,9 @@ fun VoiceNotesTab(
                                         .heightIn(min = 40.dp),
                                 ) {
                                     ReadyModelCapsule(
-                                        selectedModelId = selectedModelId,
+                                        selectedModelId = selectedModel.id,
+                                        isSelectedModelReady = isSelectedModelReady,
                                         onModelSelected = { modelId ->
-                                            selectedModelId = modelId
                                             store.selectedModelId = modelId
                                             SherpaRecognizerHolder.reset()
                                         },
@@ -387,6 +404,7 @@ fun VoiceNotesTab(
                                 // Primary 56dp rounded-rect Start button
                                 MuesliPrimaryButton(
                                     onClick = ::handlePrimaryStart,
+                                    enabled = isSelectedModelReady,
                                     containerColor = colors.accent,
                                     contentColor = colors.onAccent,
                                     modifier = Modifier
@@ -595,24 +613,28 @@ fun VoiceNotesTab(
             item {
                 MuesliSurfaceCard {
                     Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
+                        horizontalAlignment = Alignment.Start,
+                        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(MuesliSpacing.s24),
+                            .padding(MuesliSpacing.s20),
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.GraphicEq,
-                            contentDescription = null,
-                            tint = colors.textTertiary,
-                            modifier = Modifier.size(36.dp),
-                        )
-                        Spacer(modifier = Modifier.height(MuesliSpacing.s8))
-                        Text(
-                            text = "No voice notes yet",
-                            style = MuesliTypography.headline,
-                            color = colors.textPrimary,
-                        )
-                        Spacer(modifier = Modifier.height(MuesliSpacing.s4))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = colors.accent,
+                                modifier = Modifier.size(22.dp),
+                            )
+                            Text(
+                                text = "No voice notes yet",
+                                style = MuesliTypography.headline,
+                                color = colors.textPrimary,
+                            )
+                        }
                         Text(
                             text = "Tap Start Quick Note to record your first note.",
                             style = MuesliTypography.caption,
@@ -674,8 +696,8 @@ private fun CaptureModeSelector(
     onSelect: (CaptureMode) -> Unit,
 ) {
     val colors = MuesliTheme.colors
-    val containerShape = RoundedCornerShape(MuesliCorners.medium)
-    val pillShape = RoundedCornerShape(9.dp)
+    val containerShape = CircleShape
+    val pillShape = CircleShape
     val modes = CaptureMode.entries
     val selectedIndex = modes.indexOf(selected)
 
@@ -705,8 +727,7 @@ private fun CaptureModeSelector(
                 .width(segmentWidth)
                 .fillMaxHeight()
                 .clip(pillShape)
-                .background(colors.backgroundRaised, pillShape)
-                .border(0.5.dp, colors.surfaceBorder, pillShape),
+                .background(colors.backgroundRaised, pillShape),
         )
 
         Row(modifier = Modifier.fillMaxSize()) {
@@ -743,6 +764,7 @@ private fun CaptureModeSelector(
 @Composable
 private fun ReadyModelCapsule(
     selectedModelId: String,
+    isSelectedModelReady: Boolean,
     onModelSelected: (String) -> Unit,
     onNavigateToSettings: () -> Unit,
 ) {
@@ -752,11 +774,8 @@ private fun ReadyModelCapsule(
     var downloadedModels by remember { mutableStateOf(emptyList<com.phequals7.muesli.model.SpeechModel>()) }
 
     val selectedModel = remember(selectedModelId) { SpeechModels.byId(selectedModelId) }
-    val selectedDownloaded = remember(selectedModelId, expanded) {
-        ModelManager(context, selectedModel).isDownloaded()
-    }
 
-    LaunchedEffect(expanded, selectedModelId) {
+    LaunchedEffect(expanded, selectedModelId, isSelectedModelReady) {
         downloadedModels = SpeechModels.all.filter { ModelManager(context, it).isDownloaded() }
     }
 
@@ -781,7 +800,7 @@ private fun ReadyModelCapsule(
                 modifier = Modifier
                     .size(7.dp)
                     .clip(CircleShape)
-                    .background(if (selectedDownloaded) colors.success else colors.textTertiary),
+                    .background(if (isSelectedModelReady) colors.success else colors.textTertiary),
             )
             Text(
                 text = selectedModel.shortName,

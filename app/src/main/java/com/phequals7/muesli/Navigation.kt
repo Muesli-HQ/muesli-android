@@ -25,7 +25,7 @@ fun MainNavigation(
 
   NavDisplay(
     backStack = backStack,
-    onBack = { backStack.removeLastOrNull() },
+    onBack = { if (backStack.size > 1) backStack.removeLastOrNull() },
     entryProvider =
       entryProvider {
         entry<Onboarding> {
@@ -33,6 +33,7 @@ fun MainNavigation(
             onFinished = {
               // Navigate to dashboard and remove onboarding from backstack
               backStack.add(Dashboard)
+              backStack.removeAll { it == Onboarding }
             },
             modifier = Modifier.safeDrawingPadding()
           )

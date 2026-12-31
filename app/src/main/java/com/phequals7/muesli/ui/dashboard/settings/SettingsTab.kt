@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -78,6 +79,8 @@ fun SettingsTab(store: SharedStore) {
     val reduceMotion = remember(context) { isReduceMotionEnabled(context) }
     var section by remember { mutableStateOf<SettingsSection?>(null) }
 
+    BackHandler(enabled = section != null) { section = null }
+
     AnimatedContent(
         targetState = section,
         transitionSpec = {
@@ -125,13 +128,13 @@ private enum class SettingsSection(
     val subtitle: String,
     val icon: ImageVector,
 ) {
-    KEYBOARD("Keyboard", "Mic readiness and dictation keyboard setup.", Icons.Default.Keyboard),
-    VOICE_NOTES("Voice Notes", "Recording microphone and quick-capture bubble.", Icons.Default.Mic),
-    MEETINGS("Meetings", "Default template, speaker labels, audio, and AI summaries.", Icons.Default.Groups),
+    KEYBOARD("Keyboard", "Dictation from the Muesli keyboard in any app.", Icons.Default.Keyboard),
+    VOICE_NOTES("Voice Notes", "Voice notes recorded in Muesli.", Icons.Default.Mic),
+    MEETINGS("Meetings", "Recording, audio retention, templates, and AI summaries.", Icons.Default.Groups),
     VOCABULARY("Vocabulary", "Filler word removal, custom phrases, names, and acronyms.", Icons.Default.Book),
-    MODELS("Models", "Choose and download on-device Parakeet models.", Icons.Default.Memory),
-    APPEARANCE("Appearance", "Light and dark mode, and app accent.", Icons.Default.Palette),
-    ABOUT("About", "Version, profile, source code, and open-source libraries.", Icons.Default.Info),
+    MODELS("Models", "Transcription and cleanup models.", Icons.Default.Memory),
+    APPEARANCE("Appearance", "Color theme, light and dark mode, and app accent.", Icons.Default.Palette),
+    ABOUT("About", "Version, source code, privacy, and open-source acknowledgements.", Icons.Default.Info),
 }
 
 // ───────────────────────────── hub ─────────────────────────────
@@ -159,7 +162,7 @@ private fun SettingsHub(onOpenSection: (SettingsSection) -> Unit) {
                     color = colors.textPrimary,
                 )
                 Text(
-                    "Keyboard, voice notes, meetings, and local models.",
+                    "Voice notes, meetings, local models, and privacy.",
                     style = MuesliTypography.callout,
                     color = colors.textSecondary,
                 )
@@ -543,7 +546,7 @@ private fun VoiceNotesSettings(store: SharedStore) {
                 subtitle = if (cleanupReady) {
                     "Polish dictated text locally with the Qwen cleanup model."
                 } else {
-                    "Download the cleanup model under Models -> Cleanup to enable."
+                    "Download the cleanup model in Models first."
                 },
                 checked = cleanUpVoiceNotes,
                 enabled = cleanupReady,

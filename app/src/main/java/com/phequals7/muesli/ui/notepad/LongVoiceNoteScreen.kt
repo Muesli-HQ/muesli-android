@@ -867,169 +867,165 @@ fun LongVoiceNoteSettingsRow(
         store.longVoiceNoteThresholdSeconds = clamped
     }
 
-    MuesliSurfaceCard(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(MuesliSpacing.s16),
-            verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
         ) {
+            Icon(
+                imageVector = Icons.Default.Timer,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(20.dp),
+            )
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "Long Voice Note Mode",
+                    style = MuesliTypography.headline,
+                    color = colors.textPrimary,
+                )
+                Text(
+                    text = "Open a full-screen scratchpad and local recovery view for longer recordings.",
+                    style = MuesliTypography.caption,
+                    color = colors.textSecondary,
+                )
+            }
+            Switch(
+                checked = enabled,
+                onCheckedChange = {
+                    enabled = it
+                    store.longVoiceNoteModeEnabled = it
+                },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = colors.onAccent,
+                    checkedTrackColor = colors.accent,
+                    uncheckedThumbColor = colors.textSecondary,
+                    uncheckedTrackColor = colors.surfacePrimary,
+                    uncheckedBorderColor = colors.surfaceBorder,
+                ),
+            )
+        }
+
+        if (enabled) {
+            HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s12),
+                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Icon(
-                    imageVector = Icons.Default.Timer,
-                    contentDescription = null,
-                    tint = colors.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        text = "Long Voice Note Mode",
-                        style = MuesliTypography.headline,
+                        text = "Switch after",
+                        style = MuesliTypography.callout,
                         color = colors.textPrimary,
                     )
                     Text(
-                        text = "Open a full-screen scratchpad and local recovery view for longer recordings.",
+                        text = "30s to 10m",
                         style = MuesliTypography.caption,
-                        color = colors.textSecondary,
+                        color = colors.textTertiary,
                     )
                 }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = {
-                        enabled = it
-                        store.longVoiceNoteModeEnabled = it
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = colors.onAccent,
-                        checkedTrackColor = colors.accent,
-                        uncheckedThumbColor = colors.textSecondary,
-                        uncheckedTrackColor = colors.surfacePrimary,
-                        uncheckedBorderColor = colors.surfaceBorder,
-                    ),
-                )
-            }
 
-            if (enabled) {
-                HorizontalDivider(thickness = 0.5.dp, color = colors.surfaceBorder)
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                    horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Switch after",
-                            style = MuesliTypography.callout,
-                            color = colors.textPrimary,
-                        )
-                        Text(
-                            text = "30s to 10m",
-                            style = MuesliTypography.caption,
-                            color = colors.textTertiary,
-                        )
-                    }
-
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(MuesliSpacing.s8),
-                    ) {
-                        // Preset dropdown chip
-                        Box {
-                            Row(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(MuesliCorners.small))
-                                    .background(colors.surfacePrimary)
-                                    .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.small))
-                                    .clickable { showPresets = true }
-                                    .padding(horizontal = MuesliSpacing.s12, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                Text(
-                                    text = formatThresholdLabel(thresholdSeconds),
-                                    style = MuesliTypography.captionMedium,
-                                    color = colors.textPrimary,
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Threshold presets",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            DropdownMenu(
-                                expanded = showPresets,
-                                onDismissRequest = { showPresets = false },
-                                containerColor = colors.backgroundRaised,
-                            ) {
-                                LONG_NOTE_PRESET_SECONDS.forEach { preset ->
-                                    DropdownMenuItem(
-                                        text = {
-                                            Text(
-                                                text = formatThresholdLabel(preset),
-                                                style = MuesliTypography.callout,
-                                                color = if (preset == thresholdSeconds) colors.accent else colors.textPrimary,
-                                            )
-                                        },
-                                        onClick = {
-                                            showPresets = false
-                                            updateThreshold(preset)
-                                        },
-                                    )
-                                }
-                            }
-                        }
-
-                        // Stepper buttons
+                    // Preset dropdown chip
+                    Box {
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(MuesliCorners.small))
                                 .background(colors.surfacePrimary)
-                                .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.small)),
+                                .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.small))
+                                .clickable { showPresets = true }
+                                .padding(horizontal = MuesliSpacing.s12, vertical = 6.dp),
                             verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clickable(enabled = thresholdSeconds > LONG_NOTE_MIN_SECONDS) {
-                                        updateThreshold(thresholdSeconds - LONG_NOTE_STEP_SECONDS)
-                                    }
-                                    .semantics { contentDescription = "Decrease threshold" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Remove,
-                                    contentDescription = null,
-                                    tint = if (thresholdSeconds > LONG_NOTE_MIN_SECONDS) colors.textPrimary else colors.textTertiary,
-                                    modifier = Modifier.size(16.dp),
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .width(0.5.dp)
-                                    .height(20.dp)
-                                    .background(colors.surfaceBorder),
+                            Text(
+                                text = formatThresholdLabel(thresholdSeconds),
+                                style = MuesliTypography.captionMedium,
+                                color = colors.textPrimary,
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clickable(enabled = thresholdSeconds < LONG_NOTE_MAX_SECONDS) {
-                                        updateThreshold(thresholdSeconds + LONG_NOTE_STEP_SECONDS)
-                                    }
-                                    .semantics { contentDescription = "Increase threshold" },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = null,
-                                    tint = if (thresholdSeconds < LONG_NOTE_MAX_SECONDS) colors.textPrimary else colors.textTertiary,
-                                    modifier = Modifier.size(16.dp),
+                            Icon(
+                                imageVector = Icons.Default.KeyboardArrowDown,
+                                contentDescription = "Threshold presets",
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showPresets,
+                            onDismissRequest = { showPresets = false },
+                            containerColor = colors.backgroundRaised,
+                        ) {
+                            LONG_NOTE_PRESET_SECONDS.forEach { preset ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = formatThresholdLabel(preset),
+                                            style = MuesliTypography.callout,
+                                            color = if (preset == thresholdSeconds) colors.accent else colors.textPrimary,
+                                        )
+                                    },
+                                    onClick = {
+                                        showPresets = false
+                                        updateThreshold(preset)
+                                    },
                                 )
                             }
+                        }
+                    }
+
+                    // Stepper buttons
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(MuesliCorners.small))
+                            .background(colors.surfacePrimary)
+                            .border(0.5.dp, colors.surfaceBorder, RoundedCornerShape(MuesliCorners.small)),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable(enabled = thresholdSeconds > LONG_NOTE_MIN_SECONDS) {
+                                    updateThreshold(thresholdSeconds - LONG_NOTE_STEP_SECONDS)
+                                }
+                                .semantics { contentDescription = "Decrease threshold" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Remove,
+                                contentDescription = null,
+                                tint = if (thresholdSeconds > LONG_NOTE_MIN_SECONDS) colors.textPrimary else colors.textTertiary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .width(0.5.dp)
+                                .height(20.dp)
+                                .background(colors.surfaceBorder),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clickable(enabled = thresholdSeconds < LONG_NOTE_MAX_SECONDS) {
+                                    updateThreshold(thresholdSeconds + LONG_NOTE_STEP_SECONDS)
+                                }
+                                .semantics { contentDescription = "Increase threshold" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null,
+                                tint = if (thresholdSeconds < LONG_NOTE_MAX_SECONDS) colors.textPrimary else colors.textTertiary,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
